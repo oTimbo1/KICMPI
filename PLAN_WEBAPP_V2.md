@@ -1,0 +1,376 @@
+# Approach Plan — KicMPi RAG Web App, Concept v2 (full pipeline)
+
+> **Status:** v0.1 — BLUEPRINT for execution (not yet implemented).
+> **Goal:** extend the working v1 concept app from *text-to-text only* (PDF text layer) to the **full multimodal pipeline**: **video** (e.g. MP4), **static images** (PNG/JPG/…), **audio** (WAV/MP3/…, also as a video's audio track) and **PDF via the visual model** — all converted to the canonical KicMPi Markdown format, chunked, embedded and retrieved exactly as in v1. **Everything downstream of the converters stays Markdown-only and is (almost) unchanged.**
+> **Build location:** this repository.
+> **Companion docs:** `PLAN_WEBAPP_V1.md` (v1 spec + execution log — read first), `TOOLING_SELECTION_AND_PIPELINE.md` (locked stack + canonical Markdown contract, project root), `docs/KICMPI_STYLE_GUIDE.md` (branding), `model-servers/MODELS.md` (model-system side).
+> **Dev/test material:** the project-root `example-video/Robotica_Technologie_12okt.mp4` (~2 min 25 s, KicMPi demo-event footage) + its visual benchmark `example-video/Robotica_Technologie_12okt_benchmark.md` (see §9).
+
+---
+
+## 1. What "done" means (the v2 promise)
+
+Through the web UI only, with the model servers running on the model system:
+
+1. **Video:** upload `Robotica_Technologie_12okt.mp4` → watch the dual pipeline run live (*media prep → audio→text → visual→text → merge → chunk → embed → store*) → the stored Markdown contains **time-stamped blocks where the visual and the spoken part are synced (same `[start – end]` window)** → a Dutch query retrieves chunks with **timestamps**, and the AI summary cites `[bestandsnaam, 00:42]`.
+2. **Image:** upload a PNG/JPG → the visual model converts it → searchable Markdown.
+3. **Audio:** upload a WAV/MP3 → the audio model transcribes it with timestamps → searchable Markdown.
+4. **PDF (now vision-based):** upload a slide-deck or figure-rich PDF → **every page goes through the visual model** (no text-layer splitting anymore; scanned PDFs now work too).
+5. **Text (TXT/MD):** plain-text files enter the pipeline directly (text-to-text path, unchanged).
+6. **Model-agnostic, always:** the app only ever talks to **four model roles over OpenAI-compatible IP:port endpoints** (embedding, summary, vision, audio), configured in the Settings tab. Which model serves which role, and *how* it runs, is invisible to the app.
+7. **Search/summary UX:** media chunks show a time chip instead of a page chip; the original file (video/audio/image) opens in a new tab; header shows 5 status dots (Embeddings · Samenvatting · Visie · Audio · Qdrant).
+
+## 2. Fixed constraints
+
+Inherited from v1 (`PLAN_WEBAPP_V1.md` §2): C1 whole app in Docker; C2 clear frontend/backend split; C3 models run **outside** the app, reached via IP:port; C4 web-app-first UX; C5 keep it simple (concept, not production).
+
+New in v2:
+
+| # | Constraint | Consequence |
+|---|---|---|
+| **C6** | **Model-agnostic by design.** The app knows exactly four model *roles* — embedding, summary, vision (image→text), audio (audio→text) — each addressed only as `{base_url, model_name}` from the Settings. No model names, runtimes, or vendor logic anywhere in the app code. Any OpenAI-compatible endpoint can serve a role; swapping a model = a Settings change. | One client per protocol (not per model); status probes uniform (`GET {base}/v1/models`); tests use the protocol, never a specific model |
+| **C7** | **No model workloads in the app containers.** No whisper.cpp, no llama.cpp, no model weights, no GPU in the app. The backend runs only: media preparation (FFmpeg) + HTTP clients to the four endpoints. | `ffmpeg` is the *only* heavy addition to the backend image; the model system runs all inference (see §7) |
+| **C8** | **Port policy (model system):** 🔒 **8080 is reserved** (pre-existing non-RAG service) — never use it. RAG roles: **8081** embedding, **8082** summary, **8083** audio, **8084** vision. | all defaults/scripts/settings |
+
+## 3. Scope
+
+### 3.1 In scope (v2)
+
+- **Upload types:** PDF · video (`mp4 mov mkv webm m4v avi`) · image (`png jpg jpeg webp bmp gif tiff`) · audio (`wav mp3 m4a ogg flac`) · text (`txt md`).
+- **PDF → vision path** (the only PDF path in v2): render pages at 150 DPI (PyMuPDF) → visual model per page → `## Page N` sections. The v1 text-layer extractor is **removed from the default path**: PDF ingestion **requires** the visual model (Q2) — if it is down, the upload fails with a clear Dutch error, never a silent fallback.
+- **Video → dual pipeline** (the core of v2, §4.3): FFmpeg splits the file into a 16 kHz mono WAV (audio) and sampled frames (visual); audio → audio model → timestamped segments; frames → deduplicated → visual model per frame → per-frame description; **merged into one canonical Markdown file with synced `[start – end]` blocks**; then chunk → embed → store like everything else.
+- **Image → visual model** → one `## Page 1` section (same contract as a 1-page PDF — zero chunker changes).
+- **Audio → audio model** → timestamped `## [start – end]` blocks, `### Spoken` only.
+- **TXT/MD → canonical header block** + content as-is (no model call).
+- **Per-upload language dropdown** (audio + video): `nl` (default) / `en` / `de` / `fr`, passed to the audio lane as the ASR `language` and written to the canonical `language:` header + payload. **No auto-detection in this version** (Q6 — explicit owner decision); the visual lane is language-agnostic (the prompt keeps the original language verbatim).
+- **Chunker v2:** time blocks `## [start – end]` are first-class boundaries (next to `## Page N`); media chunks carry `start`/`end` (seconds) in the payload; blocks stay atomic (see §4.4).
+- **Search/summary v2:** `start`/`end` in the search response; time chip in `ChunkCard`; summary prompt cites `[bron, pagina]` *or* `[bron, mm:ss]` depending on chunk type; original-file download generalized (video/audio/image served inline).
+- **Settings/status v2:** VLM + ASR endpoint groups become active (they already exist in UI + config, stored-but-unused in v1); header gains 2 dots; `GET /status` probes all four endpoints.
+- **model-servers/ (model-system side):** the audio role is served by **Lemonade Server** (Docker) — no wrapper, no venv, no build (§7.3); `MODELS.md` corrected for the current whisper.cpp model file names (the previously documented `ggml-large-v3.q8_0.bin` **no longer exists** in the HF repo — see §7.3.2). **No test assets in the repo** (Q7) — the P0 checkpoint generates a small audio fixture on the app host via a one-liner (§7.3.4).
+- **Documentation:** README v2 (architecture, runbook), `.env.example`, this plan's execution log.
+
+### 3.2 Out of scope (explicitly)
+
+- Multi-user/auth, i18n, batch/multi-file upload, web crawling, reranking, hybrid/sparse retrieval, model training/fine-tuning, GPU in the app, live/streaming ingestion, report/data-science work (separate track), anything that requires touching a model file or its runtime (that is model-system work, §7).
+
+## 4. Architecture
+
+### 4.1 Design principle (unchanged, now fully exploited)
+
+**Markdown is the only format downstream** (`TOOLING_SELECTION_AND_PIPELINE.md` §3.1). v1 already produces the canonical contract for PDFs; v2 adds the *media converters at the front* and one **format extension** — time blocks — which is additive (PDF/image markdown is byte-identical to v1's contract).
+
+### 4.2 Canonical Markdown contract v2
+
+```markdown
+# <source title>
+
+source:   Robotica_Technologie_12okt.mp4
+type:     video                 # pdf | video | audio | image | text
+duration: 00:02:24              # video/audio — pages: 12 for pdf, image: 1 page
+language: nl
+
+## [00:00:00 – 00:00:14]
+### Visual
+Wide hall shot; banners "ENERGY", "FOOD", "WATER" hanging from the roof truss;
+large screen showing the event title …
+### Spoken
+[00:00:01 – 00:00:07] Welkom bij het KPI demo-event Robotica en Technologie.
+[00:00:08 – 00:00:13] Vandaag tonen bedrijven uit de regio hun innovaties …
+
+## [00:00:14 – 00:00:18]
+### Visual
+Interview: man in beige jacket, lower-third "Rutger van der Male — Programmamanager".
+### Spoken
+[00:00:15 – 00:00:17] Dat klopt, dit is een mooi evenement …
+```
+
+Rules:
+
+- **Video:** one `## [start – end]` block per **unique frame** (after dedup, §4.4); `start` = the frame's video time, `end` = next block's start (or duration). Each block has `### Visual` (the visual model's output for that frame) and `### Spoken` (the ASR lines whose midpoint falls inside the window, **each line keeping its own inline timestamp**). If a window has no speech, `### Spoken` is omitted (not an empty section).
+- **Audio:** fixed 30 s windows (`[00:00:00 – 00:00:30]`, …), `### Spoken` only, same inline line timestamps.
+- **PDF / image:** exactly v1's contract — `## Page N` sections (image = a single `## Page 1`).
+- **Text (txt/md):** header block only, then the file content verbatim (wrapped as one section if it has no `##` structure of its own).
+- The header block (`source:` / `type:` / …) is copied into the chunk payload (v1 behaviour, extended with `duration`).
+- All Markdown is stored on the uploads volume as `{doc_id}.md` (v1 behaviour) — human-inspectable, diffable, and the object of the benchmark comparison (§9).
+
+### 4.3 Video: the dual pipeline (visual + audio, one ingestion job)
+
+```
+upload mp4
+  │
+  ├─ ffprobe (container) → has_video? has_audio? duration
+  │
+  ├─ AUDIO LANE (if has_audio)              ├─ VISUAL LANE (if has_video)
+  │  ffmpeg -vn -ac 1 -ar 16000 → WAV 16k  │  ffmpeg -vf fps=0.5 → frames (jpg 1280px)
+  │  POST {ASR}/v1/audio/transcriptions     │  pHash-dedup consecutive frames
+  │  → segments [{start,end,text}, …]       │  → unique frames (keep 1st frame of each run)
+  │                                          │  POST {VLM}/v1/chat/completions per frame
+  │                                          │  (base64 image, fixed prompt) → description
+  │                                          │
+  └────────────┬─────────────────────────────┘
+               ▼
+        MERGE (deterministic, §4.4) → canonical Markdown (one file)
+               ▼
+   chunk → embed → Qdrant  (identical to v1)
+```
+
+- **One upload → one ingestion job → one Markdown file → one set of chunks.** The two lanes run **sequentially inside the job** (audio first — it's the faster lane and its segments are needed for the merge; then the visual lane). "Synchronous" is guaranteed by the merge, not by parallelism: both lanes' outputs are aligned by timestamp before anything is stored, so a partial failure of one lane is detectable *before* anything enters the index (§5.5 partial-failure policy).
+- **Frame timing is deterministic:** with fixed `fps=0.5`, frame *N* corresponds to video time `(N−1) × 2` seconds. Dedup never shifts timestamps: a run of near-identical frames keeps the *first* frame's time as the block start.
+- **Speech→block assignment:** an ASR line is assigned to the block whose `[start, end)` contains the line's **midpoint**. Lines keep their own inline timestamps, so sub-second sync is preserved in the text itself.
+- The 2-minute example video is the development target; 50-minute presentations are **best-effort** (sprint-plan Risk 1, unchanged): `FRAME_FPS` is a config value (default 0.5; 0.25 for long content), and pHash dedup is what makes presentation-style footage tractable (a static slide produces ~1 unique frame, not hundreds).
+
+### 4.4 Merge & chunking rules (the sync guarantee)
+
+- **Chosen sync model: both parts in the same chunk, same timestamp** (the user's option 1): because the chunker splits on `##` boundaries, **each time block becomes a natural chunk containing both `### Visual` and `### Spoken` for the identical `[start – end]` window**. The payload repeats `start`/`end`/`doc_id`/`source`/`type`, so the sync is also explicit metadata. *(Rejected alternative: two separate chunks per window — would split one moment into two retrievable units and break co-occurrence grounding for the summary.)*
+- **Chunker v2 rules:**
+  1. Boundaries: `## Page N` (pdf/image) **or** `## [ss:ss:ss – ss:ss:ss]` (video/audio).
+  2. PDF/image blocks: unchanged v1 behaviour (merge small, 200–350 words target, ~15 % overlap, hard split).
+  3. Media blocks: **never merged across block boundaries** (a chunk never spans two windows); a block is emitted as-is when ≤ 350 words; **oversized blocks are split at `### Spoken` line boundaries** (lines are the atomic unit with real timestamps), and each sub-chunk is **re-headed with a real timestamp range** taken from the first/last line it contains (`## [line_start – line_end]`); the `### Visual` text goes to the first sub-chunk (the visual state it describes spans the whole window).
+  4. Payload per chunk: `{chunk_id, doc_id, source, title, type, page?, start?, end?, chunk_index, language, chunk_markdown}` — `page` for pdf/image, `start`/`end` (int seconds) for video/audio.
+- Qdrant: payload index added for `start` (integer). `type` index already exists.
+
+### 4.5 The four model clients (C6 made concrete)
+
+| Role | Protocol (OpenAI-compatible) | Endpoint called | Settings keys | Probe |
+|---|---|---|---|---|
+| embedding | `POST /v1/embeddings` | `{EMBEDDING_BASE_URL}` | `embedding_url`, `embedding_model` | `GET /v1/models` |
+| summary | `POST /v1/chat/completions` | `{SUMMARY_BASE_URL}` | `summary_url`, `summary_model` | `GET /v1/models` |
+| **vision** | `POST /v1/chat/completions` with multimodal content (`image_url` = base64 data URL, fixed prompt, `temperature 0.2`) | `{VLM_BASE_URL}` | `vlm_url`, `vlm_model` | `GET /v1/models` |
+| **audio** | `POST /v1/audio/transcriptions` (multipart: `file` = 16 kHz mono WAV, `model`, `language`, `response_format=verbose_json`) | `{ASR_BASE_URL}` | `asr_url`, `asr_model` | `GET /v1/models` |
+
+- `vlm.py` / `asr.py` are **protocol clients**, not "the Qwen3-VL client" / "the whisper client": they take the base URL + model name from settings, use httpx (generous timeouts: VLM 120 s/request, ASR 1800 s/request), retry twice on transport errors, and raise a typed error that the ingestion orchestrator turns into the Dutch manifest message. **No code path branches on which model is running.**
+- The ASR response is consumed in the OpenAI `verbose_json` shape: `{text, segments: [{start, end, text, …}], language, duration}` — segment `start`/`end` in **seconds** (floats). (If an endpoint ever returns only `text`, the client degrades to one un-timed segment — ingestion still works, timestamps degrade; this is a protocol-level fallback, not a model special-case.)
+- `GET /status` probes **all four** endpoints (1.5 s timeout) → the 5 header dots.
+- The v1 embedding client, its adaptive over-long-input fallback, and the mock mode (`EMBED_MOCK=1`) are unchanged.
+
+### 4.6 Container topology
+
+Unchanged: `frontend` (nginx + React, `0.0.0.0:8090`) → `backend` (FastAPI) → `qdrant` (internal, dashboard on `0.0.0.0:6333`). Changes:
+
+- **Backend image:** `python:3.12-slim` + `apt-get install ffmpeg` (media prep only, C7). Image grows ~300–500 MB; acceptable, documented.
+- **Volumes:** `uploads` now also holds `{doc_id}.mp4/.wav/.jpg/.txt` originals + `{doc_id}.md` + a per-doc work dir `{doc_id}_work/` (extracted WAV, frames). Work dir is **removed on success, kept on error** (debuggability). `config`, `qdrant_storage` unchanged. **No settings migration needed** — `vlm_*`/`asr_*` keys already exist in `OVERRIDABLE` and in the Settings UI.
+- **Upload limits** (`env`, per type, MB): PDF 100 · image 100 · audio 512 · **video 5120** · text 25. (v1's single 25 MB limit is superseded; 5 GB gives headroom for the 50+ minute KicMPi presentations at ~2 GB each.)
+- New backend deps: `pillow`, `imagehash` (pHash dedup). New config keys: `FRAME_FPS=0.5`, `PHASH_THRESHOLD=8`, `PDF_RENDER_DPI=150`, `ASR_LANG=nl` (**fallback default only** — the per-upload UI dropdown overrides it, §6), `ASR_TIMEOUT_S=1800`, `VLM_TIMEOUT_S=120`, per-type `UPLOAD_MAX_MB_*`.
+
+## 5. Backend specification (file by file)
+
+| File | v2 change |
+|---|---|
+| `app/config.py` | add the new config keys (§4.6); `OVERRIDABLE` unchanged (vlm/asr already listed) |
+| `app/pipeline/media.py` *(new)* | `probe(path)` → `{has_video, has_audio, duration_s}` via `ffprobe -print_format json`; `extract_audio_16k(in, out)`; `extract_frames(in, out_dir, fps)`; `dedup_frames(frames)` → `[{path, t_s}]` via imagehash pHash (Hamming ≤ `PHASH_THRESHOLD` ⇒ same run; first frame of run kept) |
+| `app/pipeline/vlm.py` *(new)* | `describe_image(image_bytes, mime, prompt) -> str` — OpenAI multimodal chat completion (base64 data URL), model from settings |
+| `app/pipeline/asr.py` *(new)* | `transcribe(wav_path, lang) -> list[Segment(start_s, end_s, text)]` — `POST /v1/audio/transcriptions`, `response_format=verbose_json` |
+| `app/pipeline/prompts.py` *(new)* | versioned converter prompts (Dutch): VLM page prompt ("Convert this document page to clean Markdown: transcribe all text and code verbatim, describe figures/diagrams/tables, keep reading order"), VLM frame prompt ("Transcribe all visible text verbatim (keep the original language); briefly describe the scene/layout in Dutch"), both with a `PROMPT_VERSION` constant (reproducible ingestion, tooling doc §3.9) |
+| `app/pipeline/merge.py` *(new)* | `build_video_markdown(meta, frames, segments) -> str`; `build_audio_markdown(meta, segments) -> str` — implement §4.2/§4.4 exactly (block per unique frame; 30 s audio windows; midpoint assignment; inline line timestamps) |
+| `app/pipeline/pdf.py` | vision path only: render pages (PyMuPDF `get_pixmap(dpi=150)`) → `vlm.describe_image` per page → `## Page N`; **no text-layer fallback** (Q2) — if the vision endpoint is down, the upload fails before chunking with the Dutch message "Het visie-model is niet bereikbaar" |
+| `app/pipeline/image.py` *(new)* | PIL open (validity + orientation fix) → VLM → `# title` + header (`type: image`) + `## Page 1` |
+| `app/pipeline/text.py` *(new)* | read UTF-8 (latin-1 fallback) → header block + verbatim content |
+| `app/pipeline/chunking.py` | boundary regex extended to `## [ts – ts]`; `Chunk` gains `start`/`end` (optional); media-block atomicity + re-headed sub-chunks (§4.4); PDF behaviour must stay regression-identical |
+| `app/store.py` | payload + `start`/`end`; payload index on `start` |
+| `app/state.py` | manifest entry + `type` (pdf/video/audio/image/text) and `detail` (free-form Dutch progress line, e.g. "frames: 34/72") |
+| `app/routers/documents.py` | upload: accept all v2 types (extension allow-list **and** magic-byte/`ffprobe` validation); per-type limits (413) / unknown type (415) with Dutch messages; **multipart form field `language`** (`nl`/`en`/`de`/`fr`, default = `ASR_LANG`) — passed to the job and stored in the manifest + canonical header + payload; `_ingest` dispatches per type with v2 stages (§5.4); `GET /{id}/file` generalized (correct `media_type` per type, `Content-Disposition: inline`) |
+| `app/routers/search.py` | response includes `start`/`end` when present; summary prompt: citations as `[bron, p. N]` (pdf/image) or `[bron, mm:ss]` (video/audio) |
+| `app/routers/status.py` | probe all four endpoints; `StatusResponse` + `vlm` + `asr` |
+| `app/schemas.py` | `DocumentOut` + `type`/`detail`; `ChunkOut` + `start`/`end`; `StatusResponse` + `vlm`/`asr` |
+| `app/pipeline/embedding.py`, `summary.py` | unchanged (summary prompt wording extended only) |
+
+### 5.4 v2 ingestion stages (manifest, live in the UI)
+
+| Type | Stages (`status` / `stage` → progress band) |
+|---|---|
+| pdf | `parsing` (5–30) → `chunking` (30–35) → `embedding` (35–90) → `stored` (100) *(as v1)* |
+| image / text | `parsing` (5–30) → `chunking` → `embedding` → `stored` |
+| audio | `parsing` = extract WAV (5–15) → `transcribing` (15–40) → `chunking` (40–45) → `embedding` (45–90) → `stored` |
+| video | `parsing` = probe + extract WAV + frames + dedup (5–20) → `transcribing` (20–40) → `describing` (40–70, `detail: "frame x/y"`) → `merging` (70–75) → `chunking` (75–80) → `embedding` (80–95) → `stored` (100) |
+
+`detail` is the Dutch one-liner the UI shows under the step bar ("frames: 34/72", "transcriptie klaar (38 segmenten)").
+
+### 5.5 Partial-failure policy (deterministic, before anything is indexed)
+
+- Video **without audio track** (ffprobe: no audio stream) → visual-only Markdown (no `### Spoken`), manifest note `geen audiotrack gevonden`.
+- "Video" that is **audio-only** (mp4 with no video stream) → handled as the audio pipeline.
+- Vision endpoint down/unreachable → the whole ingestion fails **before chunking** with a clear Dutch error (`Het visie-model is niet bereikbaar — controleer het adres in Instellingen`). Same for the audio lane on audio/video. **Never half-index a document.**
+- Work dir kept on error (debuggability), removed on success.
+- Re-ingest is idempotent as in v1 (`chunk_id = sha256(doc_id:chunk_index)`).
+
+## 6. Frontend specification (Dutch UI, KicMPi style — all existing components)
+
+- **DocumentsView:** dropzone `accept` = all v2 types; hint text lists them + per-type max ("PDF/video/audio/afbeelding/tekst · max. 5 GB (video)"); **a small language `<select>` under the dropzone** ("Taal van het bestand: Nederlands (nl) · English (en) · Deutsch (de) · Français (fr)", default nl) — only used for audio/video uploads (audio lane + header block); table unchanged (filename link opens the original in a new tab — browser plays video/audio, shows image).
+- **IngestProgress:** generic v2 — step list derived from the doc's `type` (§5.4), current step highlighted, % bar, and the `detail` line. Error/stored states as v1.
+- **SearchView / ChunkCard:** chunk card shows a **time chip** `mm:ss–mm:ss` for video/audio chunks (from `start`/`end`), the `p. N` chip for pdf/image, a small type badge (PDF · Video · Audio · Afbeelding · Tekst); everything else (score bar, collapsed content, clickable source) unchanged.
+- **SummaryPanel:** unchanged; citations render as given by the model (`[bestandsnaam, 01:23]`).
+- **Header:** 5 dots (Embeddings · Samenvatting · **Visie** · **Audio** · Qdrant) from the extended `/status`.
+- **SettingsView:** the Visie-model and Audio-model cards lose their "reserved" styling; hints become functional ("Converteert PDF-pagina's, video-frames en afbeeldingen naar tekst" / "Transcribeert audio (video-audio en audio-bestanden) naar getimestampte tekst"); per-card "Test verbinding" works as before (uniform `/v1/models` probe); model-name placeholders: `qwen3-vl-8b` / `whisper-large-v3`.
+- Behavioural rules unchanged (loading/empty/error states everywhere, no console errors, works with zero docs and with models offline).
+
+## 7. Model side — what must run on the model system (NOT the user's machine, NOT the app)
+
+> This section is the **owner's checklist for the model system** (`192.168.69.20`, same LAN). Everything here lives in `model-servers/` (already in this repo) and on the model system. **Nothing in this section runs inside the web app or any of its Docker containers** — the app's only contact with all of it is the four OpenAI-compatible endpoints from the Settings tab (C6/C7).
+
+### 7.1 Role → runtime map (current assignment)
+
+| Role | Model (locked by `TOOLING_SELECTION_AND_PIPELINE.md`) | Runtime | Port | Status |
+|---|---|---|---|---|
+| embedding | BGE-M3 (f16) | llama.cpp `llama-server --embedding` | 8081 | ✅ running |
+| summary | Qwen3-8B (Q4_K_M) | llama.cpp `llama-server` | 8082 | ✅ running |
+| **vision** | Qwen3-VL-8B-Instruct (Q4_K_M + mmproj Q8_0) | llama.cpp `llama-server --mmproj` | 8084 | ✅ running |
+| **audio** | whisper-large-v3 (f16 or q5_0) | **Lemonade Server** (Docker — bundles whisper.cpp; OpenAI-compatible) | 8083 | ⬜ to be set up (this v2) |
+
+### 7.2 Vision model — already ready (no action needed)
+
+Running on **8084** (per current setup). Only re-verify before v2 execution:
+
+```bash
+curl http://192.168.69.20:8084/v1/models            # → contains the vision model id
+```
+
+Functional check (one-shot, any LAN machine): POST a small base64 image to `{8084}/v1/chat/completions` with the frame prompt from `prompts.py` and confirm Markdown-like text comes back. (The P2 checkpoint does exactly this through the app's `vlm.py`.)
+
+### 7.3 Audio model — the new model-system work (Lemonade Server, Docker)
+
+**Decision (owner, 2026-11-23): Lemonade Server in Docker.** whisper.cpp — like llama.cpp — is a ggml-family inference runtime (same GGUF format), but it is a CLI with no HTTP server of its own, and the official `whisper-server` that now ships in the whisper.cpp repo (`examples/server`) exposes a **proprietary** API (`POST /inference`, `POST /load` — verified from the source: zero `/v1/...` routes). The app speaks **OpenAI-compatible** endpoints for every role (C6), so the audio role is served by **Lemonade Server** (Docker), which bundles whisper.cpp and exposes exactly that surface:
+
+```
+GET  /v1/models                    → {"data":[{"id":"<ASR model name>"}]}   (the app's uniform probe)
+POST /v1/audio/transcriptions      → multipart: file (16 kHz mono WAV — the pipeline's FFmpeg step),
+                                      model, language (nl/en/de/fr), response_format ("verbose_json")
+                                   → OpenAI verbose_json shape:
+                                     {"text": "…", "language": "nl", "duration": 144.8,
+                                      "segments": [{"start": 1.0, "end": 7.2, "text": "…"}, …]}
+```
+
+This keeps the locked stack (GGUF whisper.cpp), keeps the app 100 % model-agnostic (it only ever sees `{asr_base_url, asr_model}` from Settings), and avoids any venv/pip/wrapper on the model system.
+
+**Why not the alternatives (verified):**
+
+| Option | Verdict |
+|---|---|
+| official whisper.cpp Docker image (`ghcr.io/ggml-org/whisper.cpp:main-cuda`) | ✗ as the app-facing endpoint — it's a *base image* with the binary (no HTTP server, no OpenAI-compatible API); you'd still write/run a wrapper |
+| official `whisper-server` in Docker | ✗ as the app-facing endpoint — proprietary `/inference` API breaks the uniform protocol (C6); fine as a manual testing tool |
+| third-party OpenAI-compatible wrappers (`hwdsl2/whisper-install`, `morioka/tiny-openai-whisper-api`, `tekmanic/whisper-oai`) | ✗ — either a Python/openai-whisper runtime (different stack, no GGUF) or extra moving parts the owner does not want to maintain |
+| **Lemonade Server** (this choice) | ✅ one Docker container, OpenAI-compatible surface, bundles whisper.cpp, GGUF model, no venv — the cleanest fit for the model system |
+
+**7.3.1 Start Lemonade Server (model system):**
+
+```bash
+# one docker container; named volumes for model cache + config; host 8083 → container 13305
+./start-lemonade.sh          # docker pull + docker run (idempotent), see model-servers/start-lemonade.sh
+```
+
+That is the whole setup: no build, no venv, no wrapper. (The owner's existing whisper.cpp build is **not** needed — Lemonade bundles its own whisper.cpp build inside its image.)
+
+**7.3.2 The model (⚠ file names changed since the older docs):**
+
+The HF repo `ggerganov/whisper.cpp` **no longer contains `ggml-large-v3.q8_0.bin`** (the file referenced in the v1-era `MODELS.md`). Current `large-v3` files: `ggml-large-v3.bin` (f16, ≈3.1 GB) and `ggml-large-v3-q5_0.bin` (≈2 GB); plus the turbo family (`ggml-large-v3-turbo.bin` / `-q5_0` / `-q8_0`) as the documented speed fallback.
+
+Lemonade pulls the model from the registry into its own volume on first use — **no manual download needed**. (Manual alternative: `huggingface-cli download ggerganov/whisper.cpp ggml-large-v3.bin --local-dir ~/AI/models/whisper-large-v3`, then register a custom model with a local checkpoint via the Lemonade App/CLI — same file either way.)
+
+**Recommendation: f16** — VRAM budget (one 24 GB GPU, all four servers resident) ≈ BGE-M3 1.2 + Qwen3-8B 5.5 + Qwen3-VL 7 + whisper f16 3.1 ≈ **17 GB** → comfortable. Use q5_0 if headroom is tighter; use turbo only if batch transcription time on long videos becomes the bottleneck.
+
+**7.3.3 What the app sees (unchanged from the plan):**
+
+`{ASR_BASE_URL}` = `http://<model-ip>:8083`, `{ASR_MODEL}` = e.g. `whisper-large-v3` (or whatever the Lemonade registry/UI calls the model — check `GET {8083}/v1/models` and use exactly that id in the Settings tab). The app passes `language` (nl/en/de/fr) per upload through the multipart form field; it does not care which runtime serves it.
+
+**7.3.4 Verify (from the app host, or via the app's Settings tab afterwards):**
+
+The fixture is generated **on the app host** (where the example video lives — the example video never lives on the model system); it is never committed to the repo:
+
+```bash
+# on the app host (where the example video lives):
+ffmpeg -ss 4 -t 5 -i <path-to-example-video/Robotica_Technologie_12okt.mp4> \
+       -vn -ac 1 -ar 16000 -c:a pcm_s16le /tmp/test-audio.wav
+
+# curl from anywhere (the file is read client-side by curl):
+curl http://192.168.69.20:8083/v1/models
+curl -s http://192.168.69.20:8083/v1/audio/transcriptions \
+     -F "file=@/tmp/test-audio.wav" \
+     -F "model=whisper-large-v3" -F "language=nl" -F "response_format=verbose_json"
+# → expect Dutch text + segments with start/end (5 s of the example video's opening, from t=4 s)
+```
+
+**7.3.5 Firewall:** allow inbound TCP **8083** on the model system for the LAN subnet (8081/8082/8084 are already open). 🔒 8080 stays reserved.
+
+### 7.4 VRAM budget (all four servers resident, one GPU)
+
+| Model | Quant | ≈ VRAM |
+|---|---|---|
+| BGE-M3 | f16 | ≈1.2 GB |
+| Qwen3-8B | Q4_K_M | ≈5–6 GB |
+| Qwen3-VL-8B | Q4_K_M + mmproj Q8_0 | ≈6–8 GB |
+| whisper-large-v3 | f16 (q5_0 fallback) | ≈3.1 GB (≈2 GB) |
+| **Total** | | **≈16–17 GB** (24 GB card: comfortable; 16 GB card: run whisper on CPU via Lemonade's config, and note the VLM is ingestion-only) |
+
+## 8. Execution plan (run this top-to-bottom; each phase ends in a checkpoint)
+
+> Phases P1–P7 are web-app work (this repo); **P0 is model-system work (§7)**. Checkpoints are binary: pass → next phase; fail → fix, then next phase. "I" = the implementing agent, "owner" = the person who operates the model system.
+
+| Phase | Work | Est. | Checkpoint (Definition of Done) |
+|---|---|---|---|
+| **P0 — Model system (owner)** | §7.3.1–7.3.5: start Lemonade Server on **8083** (docker run — no build, no venv, no wrapper), re-verify VLM on 8084 | ~0.5 h | `curl :8083/v1/models` OK; transcription of the locally-generated fixture (§7.3.4) returns Dutch text + timed segments; `curl :8084/v1/models` OK |
+| **P1 — Backend foundation (I)** | backend `Dockerfile` + `ffmpeg`; `requirements.txt` + pillow/imagehash; `config.py` new keys; upload router generalized (type detection: extension + magic bytes + `ffprobe`; per-type limits; Dutch 413/415); manifest `type`/`detail`; `store.py` `start`/`end` + index | ~1.5 h | `docker compose up -d --build` healthy; uploading an mp4 / wav / png / txt each creates a manifest entry with the correct `type` (ingestion then errors at the model stage with a clear message — expected, models may be off); a 2.1 GB file → 413; a `.exe` → 415 |
+| **P2 — Model clients & converters (I)** | `media.py`, `vlm.py`, `asr.py`, `prompts.py`, `merge.py`, `image.py`, `text.py`; PDF vision path (hard error if the vision model is down) | ~2.5 h | With P0 servers up: (a) `vlm.py` transcribes one rendered page of `example-pdf/20251111_kic_mpi_-_gacs_presentatie_1.pdf` to Markdown with `## Page N`; (b) `asr.py` transcribes the example video's extracted WAV → timed Dutch segments; (c) `build_video_markdown` on the example video produces a file that **structurally matches the benchmark** (§9: header + `## [ts – ts]` blocks + `### Visual`/`### Spoken`) |
+| **P3 — Ingestion orchestrator (I)** | `_ingest` dispatch per type, v2 stages/progress/`detail` (§5.4), partial-failure policy (§5.5), work-dir lifecycle | ~2 h | Uploading `Robotica_Technologie_12okt.mp4` in the UI walks `parsing → transcribing → describing (frame x/y) → merging → chunking → embedding → stored` with live progress; `{doc_id}.md` exists on the volume; manifest `chunks > 0`; a video **without** audio track ingests visual-only with the manifest note (test file available via `ffmpeg -an`) |
+| **P4 — Chunker, payloads, search (I)** | `chunking.py` v2 (§4.4) with PDF regression guard; payload `start`/`end`; search response + summary citation prompt | ~2 h | (a) **PDF regression:** the chunker's PDF path stays regression-identical (synthetic `## Page N` fixture → same chunks as v1); re-ingest the two corpus PDFs via the vision path (models up) → sane chunks; (b) video chunks carry `start`/`end`; no chunk spans two windows; an oversized block splits with re-headed `## [ts – ts]` sub-chunks; (c) `POST /search "Welke bedrijven stonden er?":` returns video chunks with timestamps; summary cites `[Robotica_Technologie_12okt.mp4, 00:xx]` |
+| **P5 — Frontend (I)** | §6: dropzone/accept, IngestProgress v2, time chips + type badges, 5 header dots, Settings cards active, media file download | ~2.5 h | Full UI flow in the browser: video upload → live multi-step progress with `detail` → search results with time chips → source filename opens the **video** in a new tab and plays → Settings: VLM + ASR cards functional, all 5 dots green with the P0 servers up; models-off state renders gracefully (red dots, honest messages, zero console errors) |
+| **P6 — Integration & runbook (I)** | README v2 (architecture incl. the dual pipeline, operation runbook, troubleshooting rows for the new states), `.env.example` (new keys + per-type limits), edge matrix, restart persistence, LAN check | ~1.5 h | README works copy-paste on a clean machine; edge matrix passes (corrupt mp4 → clean error; audio-only mp4 → audio pipeline; unsupported type → 415; size limits; VLM/ASR down → honest per-lane errors, **nothing half-indexed**; `down && up` keeps corpus + settings; app reachable from a second LAN device) |
+| **P7 — Benchmark validation (I)** | §9: run the full benchmark protocol against the ingested example video; record results in the execution log (§12); (optional, valuable for the report's iteration comparison) re-ingest one corpus PDF via the **vision** path and compare chunk quality vs the v1 text-layer result | ~1.5 h | Every item of the benchmark's **key-content checklist** is retrievable (query per item → the chunk containing it ranks top-3); every **ground-truth query** (§9.4) is answered by retrieval with the expected timestamp window; the stored Markdown's block structure matches the benchmark's timeline (± scene-boundary tolerance); results + screenshots recorded in §12 |
+
+**Cut line (if time runs out, in order of dropping):** TXT/MD support → inline media download (keep the filename link disabled) → the two extra header dots (keep the Settings cards) → audio 30 s windows → single `### Spoken` block per file. **Non-negotiable:** the video dual pipeline with synced blocks, the P2/P4/P7 checkpoints, the runbook, C6/C7 in all code.
+
+## 9. Testing & validation — the example video + its benchmark
+
+**Material:** `example-video/Robotica_Technologie_12okt.mp4` (project root) — 144.84 s, 1920×1080 @ 25 fps (h264), AAC 48 kHz stereo, 348 MB. It is a KicMPi demo-event video (drone shots, booth interviews with lower-third name graphics, product demos, a stage panel, an end-credits card) — deliberately chosen as a compact, content-rich test file standing in for the 50-minute presentation footage.
+
+**Benchmark file:** `example-video/Robotica_Technologie_12okt_benchmark.md` — a **visual-only** manual transcription/description of the whole video (created from 2-second frame sampling), structured exactly like the pipeline's expected output, plus:
+
+1. **§9.1 structure checkpoint (P2/P7):** 72 sampled frames; expected number of *unique scene runs* ≈ 45–60 → the ingested Markdown should have a comparable number of `## [start – ts]` blocks (± scene-boundary tolerance); block start times must match the benchmark's runs (±2 s, i.e. one sampling step).
+2. **§9.2 key-content checklist (P7):** the text a visual model is *required* to catch — lower-third names/titles (Rutger van der Male · Programmamanager; Michel Weeda · Sorama; Thomas Arendts · Hilti Nederland; Jean-Louis Weemaes · CEO en co-founder SkyeBase), the event-title screen ("KPI Demo-event Robotica & Technologie, 12 oktober 13:30–17:00, De KAAP, Vlissingen"), booth/banner strings (www.skybase.be, HILTI + slogan, Sorama, Terra Inspectieering, FIELDLAB ZEPHYROS, the FOOD/WATER/ENERGY banners), UI strings on the Sorama tablets (e.g. "60.7 dBA SPL", "Full Spectrum"), the robot's "DRIVING INNOVATION" body text, and the **full end-credits card** (organizers: KicMPi + Impuls Zeeland; co-funding: EDIH, Klikopmorgen.nl, IRI, EU/EFRO, OPZuid, Provincie Zeeland). Items are graded must / should / nice-to-have; a VLM that misses the must-items fails the checkpoint.
+3. **§9.3 sync spot-checks:** pick 3–5 benchmark blocks where the visual content *changes* (a cut) and verify the ingested Markdown's block boundary falls within ±2 s of the benchmark's.
+4. **§9.4 ground-truth queries (P4/P7):** ~12 Dutch questions with expected answer + expected timestamp window (e.g. "Waar vond het demo-event plaats?" → De KAAP, Vlissingen, ~01:54; "Wie is de programmamanager?" → Rutger van der Male, ~00:14) — each must be retrieved with the expected window in its top-3, and the summary must cite that window.
+5. **Audio lane (P3):** the ASR output for the fixture video's WAV must be a continuous Dutch transcript covering most of the 2 min 25 s (speech is near-continuous in this video); segment timestamps must be monotonic and within `[0, duration]`.
+
+The benchmark is **visual-only by design** (no audio transcription — that ground truth is the ASR output itself, checked for plausibility, not against a reference). It deliberately lives **outside** the team repo, next to the video it describes.
+
+## 10. Risks & mitigations
+
+| Risk | Likelihood | Mitigation |
+|---|---|---|
+| Lemonade image pull / first-run model load friction on the model system | Medium | 24 GB card is comfortable; q5_0/turbo fallbacks; the P0 checkpoint fails loudly if the image or model is wrong |
+| HF model file names drift again (as happened with the q8_0 file) | Medium | §7.3.2 documents the *current* names; the P0 checkpoint fails loudly if the file is wrong; the Lemonade registry/UI controls the model file, so a swap is a Lemonade-side change |
+| VLM OCR misses small/angled text (credits card, tablet UI) | Medium-High | 150 DPI default + `PDF_RENDER_DPI` knob (200 for dense slides); the frame prompt asks for verbatim transcription; the benchmark's must-item checklist catches regressions in P7 |
+| 50-minute real presentations → long visual lane (hundreds of frames) | Known (sprint Risk 1) | `FRAME_FPS` config (0.25 for long content) + pHash dedup; best-effort status unchanged; ingestion is a background job with live progress — a 30–60 min job is visible, not a crash |
+| Backend image bloat (ffmpeg) | Low | one-time ~300–500 MB; documented in README §architecture |
+| Long ASR request times out mid-ingestion | Low | the app's 1800 s client timeout (`ASR_TIMEOUT_S`) bounds it; failure = clean manifest error, nothing indexed |
+| Qdrant payload growth (markdown in payload, as v1) | Low | media chunks are small (time-block sized); corpus is small at concept scale |
+| Scope creep (client asks for live streaming, auth, …) | Known | §3.2 is the fixed cut line; new asks are recorded, not implemented (v1 practice) |
+
+## 11. Decisions (v2)
+
+**Decisions (recorded here, per the process thread):**
+
+1. **Sync model:** one canonical file; one `## [start – end]` block per unique frame containing *both* `### Visual` and `### Spoken` for the same window; chunker keeps blocks atomic → **one chunk per window** (the "same timestamps in the same chunk" option). Two-chunks-per-window rejected (§4.4).
+2. **Audio protocol:** the app speaks **OpenAI `/v1/audio/transcriptions`** (uniform with the other three roles, C6). whisper.cpp itself cannot expose that (CLI-only; the official `whisper-server` uses a proprietary API), so the model system runs **Lemonade Server** (Docker), which bundles whisper.cpp and exposes that exact surface (§7.3). Swapping Lemonade for any other OpenAI-compatible ASR server is a Settings-only change.
+3. **PDF = vision path only** (per the requirement to stop splitting PDFs into text-only vs visuals-only); the text-layer extractor is **removed** — if the visual model is down, PDF ingestion fails with a clear Dutch error (Q2).
+4. **Lanes run sequentially** (audio first, then visual) inside one ingestion job — sync is enforced by the merge step, not by parallelism; partial failures are caught before anything is indexed.
+5. **Images reuse the `## Page 1` contract** → zero chunker changes for the image type.
+6. **Whisper model file:** f16 `ggml-large-v3.bin` (≈3.1 GB) recommended on the 24 GB model system; `ggml-large-v3.q8_0.bin` no longer exists in the HF repo (documented drift).
+7. **Per-type upload limits:** PDF 100 / image 100 / audio 512 / **video 5120** / text 25 MB.
+8. **TXT/MD uploads in v2** (Q1): the text-to-text path remains the right tool for plain-text files (no visuals); it enters the pipeline as a canonical header + verbatim content (no model call).
+9. **Per-upload language dropdown** (Q6): `nl` (default) / `en` / `de` / `fr`, passed to the audio lane as the ASR `language` and written to the header + payload; **no auto-detection in this version** (future option). The visual lane is language-agnostic.
+10. **No test assets in the repo** (Q7): the benchmark + example video stay at the project root, next to the video (like the example PDFs); the P0 fixture is generated on the app host via a one-liner.
+
+**Q1–Q7 — resolved by the owner (2026-11-23):**
+
+| # | Question | Decision |
+|---|---|---|
+| Q1 | TXT/MD uploads: in scope? | ✅ **Yes** — in v2, text-to-text path |
+| Q2 | PDF when the vision model is down? | ✅ **Hard error** — PDFs must go through the visual model; if it is down, PDF ingestion is not allowed (clear Dutch message). No text-layer fallback in v2 |
+| Q3 | Whisper quant? | ✅ **f16** (`ggml-large-v3.bin`). Model-agnostic principle stands: the app never depends on which model serves which role |
+| Q4 | Frame sampling? | ✅ **Yes** — `fps=0.5` + pHash dedup as defaults (config-tunable, not a UI setting) |
+| Q5 | Video upload limit? | ✅ **5 GB** (`5120 MB`) — the 50+ minute KicMPi presentations (~2 GB each) must fit; config-tunable |
+| Q6 | Language dropdown? | ✅ **Yes — a per-upload dropdown** (`nl` default / `en` / `de` / `fr`) passed to the audio lane + header block; **no auto-detection in this version** (auto stays a future option) |
+| Q7 | Benchmark/test material in repo? | ✅ **No test assets in the repo** — benchmark + example video live at the project root, next to the video (like the example PDFs); the P0 fixture is generated on the app host via a one-liner |
+
+## 12. Execution log
+
+*(to be filled in per phase as v2 is executed — same format as `PLAN_WEBAPP_V1.md` §12)*
