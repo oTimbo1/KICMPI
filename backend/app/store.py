@@ -1,7 +1,10 @@
 """Qdrant access: collection lifecycle, upsert, search, delete.
 
 The collection is created on first use (cosine, ``EMBED_DIMS``) with payload
-indexes on ``doc_id`` / ``type`` / ``page`` (PLAN §5.4 step 5).
+indexes on ``doc_id`` / ``type`` / ``page`` / ``start`` (PLAN §5.4 step 5 /
+§4.4). Missing indexes are (re)created on every ensure, so collections
+created by an earlier version gain the new ``start`` index without a manual
+migration.
 
 Point ids are the UUID encoding of ``chunk_id = sha256(doc_id:chunk_index)``
 — Qdrant requires UUID/uint point ids, so the same deterministic id is stored
@@ -26,6 +29,14 @@ from qdrant_client.models import (
 from .config import env, settings
 
 _client: Optional[QdrantClient] = None
+
+#: (field name, schema) payload indexes — created if missing (idempotent).
+_PAYLOAD_INDEXES = (
+    ("doc_id", "keyword"),
+    ("type", "keyword"),
+    ("page", "integer"),
+    ("start", "integer"),
+)
 
 
 def _point_id(chunk_id: str) -> "uuid.UUID":
@@ -53,7 +64,7 @@ def dims() -> int:
 
 
 def ensure_collection() -> str:
-    """Create the collection + payload indexes on first use."""
+    """Create the collection (and any missing payload indexes) on first use."""
     c = client()
     name = collection()
     if not c.collection_exists(name):
@@ -61,14 +72,15 @@ def ensure_collection() -> str:
             collection_name=name,
             vectors_config=VectorParams(size=dims(), distance=Distance.COSINE),
         )
-        c.create_payload_index(collection_name=name, field_name="doc_id", field_schema="keyword")
-        c.create_payload_index(collection_name=name, field_name="type", field_schema="keyword")
-        c.create_payload_index(collection_name=name, field_name="page", field_schema="integer")
+    existing = set(c.get_collection(name).payload_schema or {})
+    for field_name, schema in _PAYLOAD_INDEXES:
+        if field_name not in existing:
+            c.create_payload_index(collection_name=name, field_name=field_name, field_schema=schema)
     return name
 
 
 def upsert_chunks(doc_id: str, chunks: list[dict], vectors: list[list[float]]) -> None:
-    """chunks: [{chunk_id, source, title, type, page, chunk_index, language, chunk_markdown}]"""
+    """chunks: [{chunk_id, source, title, type, page?, start?, end?, chunk_index, language, chunk_markdown}]"""
     ensure_collection()
     points = []
     for ch, vec in zip(chunks, vectors):
@@ -78,11 +90,16 @@ def upsert_chunks(doc_id: str, chunks: list[dict], vectors: list[list[float]]) -
             "source": ch["source"],
             "title": ch["title"],
             "type": ch["type"],
-            "page": ch["page"],
             "chunk_index": ch["chunk_index"],
             "language": ch["language"],
             "chunk_markdown": ch["chunk_markdown"],
         }
+        if ch.get("page") is not None:
+            payload["page"] = ch["page"]
+        if ch.get("start") is not None:
+            payload["start"] = ch["start"]
+        if ch.get("end") is not None:
+            payload["end"] = ch["end"]
         points.append(PointStruct(id=_point_id(ch["chunk_id"]), vector=vec, payload=payload))
     c = client()
     batch = 64

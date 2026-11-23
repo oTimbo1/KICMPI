@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field
 class DocumentOut(BaseModel):
     doc_id: str
     filename: str
+    type: str = "pdf"  # pdf | video | audio | image | text
+    language: str = "nl"  # nl | en | de | fr (audio/video lane + header)
+    detail: Optional[str] = None  # Dutch one-line progress line (e.g. "frames: 34/72")
     uploaded_at: str  # ISO 8601 (UTC)
     status: str  # uploaded | parsing | chunking | embedding | stored | error
     stage: str
