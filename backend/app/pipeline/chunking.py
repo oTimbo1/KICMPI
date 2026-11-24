@@ -1,15 +1,21 @@
-"""Structure-aware chunking of canonical Markdown (PLAN §5.4 step 3).
+"""Structure-aware chunking of canonical Markdown (PLAN v2 §4.4 / §5.4).
 
-Rules (deterministic, no source-format knowledge — Markdown in, chunks out):
-  * natural boundaries: ``## Page N`` sections, then blank-line paragraphs;
-  * target 256–512 tokens (token ≈ whitespace-split word);
-  * ~15 % overlap: trailing sentences of a closed chunk are carried into the
-    next chunk so no sentence is severed across a boundary;
-  * a single paragraph longer than 512 words is hard-split on sentences.
+Boundaries (first-class, next to each other):
+  * ``## Page N``        — pdf/image/text (unchanged v1 behaviour)
+  * ``## [ss:ss:ss – ss:ss:ss]`` — video/audio time blocks
 
-Each chunk keeps its Markdown (including any ``## Page N`` headers it spans),
-its first page number and a deterministic ``chunk_id = sha256(doc_id:chunk_index)``
-(idempotent re-ingest → upsert overwrites the same points).
+Rules:
+  * PDF/image: v1 behaviour, regression-identical (merge small sections up to
+    ~256–350 words, ~15 % overlap, hard split on sentences).
+  * Media blocks: NEVER merged across block boundaries; a block is emitted as-is
+    when ≤ MAX_TOKENS words; oversized blocks are split at ``### Spoken`` line
+    boundaries (lines are the atomic unit with real timestamps), and each
+    sub-chunk is re-headed with a real timestamp range taken from the first/last
+    line it contains. The ``### Visual`` text goes to the first sub-chunk.
+
+Each chunk keeps its Markdown (including any ``## …`` headers it spans), its
+first page number or time range, and a deterministic
+``chunk_id = sha256(doc_id:chunk_index)`` (idempotent re-ingest).
 """
 from __future__ import annotations
 
@@ -23,23 +29,38 @@ OVERLAP_FRACTION = 0.15
 MIN_OVERLAP_WORDS = 20
 
 # Note: "tokens" in the plan (256–512) are counted here as whitespace-split
-# words (deterministic, per PLAN §5.4). Dutch text runs ≈1.3–1.4 BGE-M3
+# words (deterministic, per PLAN v1 §5.4). Dutch text runs ≈1.3–1.4 BGE-M3
 # tokens per word, so 200–350 words ≈ 280–480 real tokens — inside the
 # 256–512-token band AND inside the llama.cpp physical-batch limit (512
-# tokens) of the embedding server on the model system, so every chunk
-# embeds in a single request (see embedding.py for the defensive fallback
-# for any text that still exceeds it).
+# tokens) of the embedding server on the model system.
 
 _PAGE_RE = re.compile(r"^## Page (\d+)\s*$", re.MULTILINE)
+_TIME_RE = re.compile(
+    r"^## \[(\d{2}:\d{2}:\d{2}) – (\d{2}:\d{2}:\d{2})\]\s*$", re.MULTILINE
+)
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
+_LINE_TS_RE = re.compile(r"^\[(\d{2}:\d{2}:\d{2}) – (\d{2}:\d{2}:\d{2})\]\s*(.+)$")
+
+
+def _ts_to_s(ts: str) -> int:
+    h, m, s = ts.split(":")
+    return int(h) * 3600 + int(m) * 60 + int(s)
+
+
+def _s_to_ts(s: int) -> str:
+    h, rem = divmod(int(round(s)), 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{sec:02d}"
 
 
 @dataclass
 class Chunk:
     doc_id: str
     chunk_index: int
-    page: int
     chunk_markdown: str
+    page: int | None = None
+    start: int | None = None
+    end: int | None = None
 
     @property
     def chunk_id(self) -> str:
@@ -50,32 +71,44 @@ class Chunk:
         return len(self.chunk_markdown.split())
 
 
-def _parse_page_blocks(markdown: str) -> list[tuple[int, list[str]]]:
-    """Split canonical Markdown into ``[(page, [block, ...]), ...]``.
+# ── block parsing ────────────────────────────────────────────────────────────
 
-    A block is a paragraph group (separated by blank lines) inside a page.
-    The document header block (source:/type:/…) is not part of the chunks.
+def _parse_blocks(markdown: str) -> list[dict]:
+    """Split canonical Markdown into ``[{kind: 'page'|'time', page?, start?, end?, body}]``.
+
+    A block is the text between a ``## …`` boundary and the next boundary (or
+    the end of the document). The document header block (source:/type:/…) is
+    not part of the chunks.
     """
-    matches = list(_PAGE_RE.finditer(markdown))
-    pages: list[tuple[int, list[str]]] = []
-    for idx, m in enumerate(matches):
-        start = m.end()
-        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(markdown)
-        body = markdown[start:end].strip()
+    matches = []
+    for m in _PAGE_RE.finditer(markdown):
+        matches.append((m.start(), m.end(), "page", int(m.group(1)), None, None))
+    for m in _TIME_RE.finditer(markdown):
+        matches.append((m.start(), m.end(), "time", None, _ts_to_s(m.group(1)), _ts_to_s(m.group(2))))
+    matches.sort(key=lambda x: x[0])
+
+    blocks: list[dict] = []
+    for idx, (start, end, kind, page, ts_start, ts_end) in enumerate(matches):
+        body_start = end
+        body_end = matches[idx + 1][0] if idx + 1 < len(matches) else len(markdown)
+        body = markdown[body_start:body_end].strip()
         if not body:
             continue
-        blocks = [b.strip() for b in re.split(r"\n\s*\n", body) if b.strip()]
-        if blocks:
-            pages.append((int(m.group(1)), blocks))
-    return pages
+        blocks.append({"kind": kind, "page": page, "start": ts_start, "end": ts_end, "body": body})
+    return blocks
 
 
-def _units(markdown: str) -> list[tuple[int, str, bool]]:
+# ── PDF/image (v1 behaviour — regression-identical) ───────────────────────────
+
+def _units(blocks: list[dict]) -> list[tuple[int, str, bool]]:
     """Flat list of (page, block_text, is_first_block_of_page)."""
     units: list[tuple[int, str, bool]] = []
-    for page, blocks in _parse_page_blocks(markdown):
-        for j, block in enumerate(blocks):
-            units.append((page, block, j == 0))
+    for b in blocks:
+        if b["kind"] != "page":
+            continue
+        blocks_in_page = [blk.strip() for blk in re.split(r"\n\s*\n", b["body"]) if blk.strip()]
+        for j, block in enumerate(blocks_in_page):
+            units.append((b["page"], block, j == 0))
     return units
 
 
@@ -137,8 +170,8 @@ def _hard_split(text: str) -> list[str]:
     return pieces or [text]
 
 
-def chunk_markdown(markdown: str, doc_id: str) -> list[Chunk]:
-    units = _units(markdown)
+def _page_chunks(blocks: list[dict], doc_id: str, start_index: int) -> list[Chunk]:
+    units = _units(blocks)
     if not units:
         return []
 
@@ -182,9 +215,122 @@ def chunk_markdown(markdown: str, doc_id: str) -> list[Chunk]:
             out.append(
                 Chunk(
                     doc_id=doc_id,
-                    chunk_index=len(out),
+                    chunk_index=start_index + len(out),
                     page=page,
                     chunk_markdown=piece,
                 )
             )
     return out
+
+
+# ── media blocks (video/audio) ───────────────────────────────────────────────
+
+def _parse_visual_spoken(body: str) -> tuple[str, list[tuple[int, int, str]]]:
+    """Return (visual_text, [(start_s, end_s, text), ...]) for a time block."""
+    visual_parts: list[str] = []
+    spoken: list[tuple[int, int, str]] = []
+    in_visual = False
+    for line in body.splitlines():
+        if line.strip() == "### Visual":
+            in_visual = True
+            continue
+        if line.strip() == "### Spoken":
+            in_visual = False
+            continue
+        m = _LINE_TS_RE.match(line.strip())
+        if m:
+            spoken.append((_ts_to_s(m.group(1)), _ts_to_s(m.group(2)), m.group(3)))
+            continue
+        if in_visual:
+            visual_parts.append(line)
+    return "\n".join(visual_parts).strip(), spoken
+
+
+def _time_chunks(blocks: list[dict], doc_id: str, start_index: int) -> list[Chunk]:
+    out: list[Chunk] = []
+
+    for b in blocks:
+        body = b["body"]
+        start_s, end_s = b["start"], b["end"]
+        words = len(body.split())
+        if words <= MAX_TOKENS:
+            out.append(
+                Chunk(
+                    doc_id=doc_id,
+                    chunk_index=start_index + len(out),
+                    start=start_s,
+                    end=end_s,
+                    chunk_markdown=f"## [{_s_to_ts(start_s)} – {_s_to_ts(end_s)}]\n{body}",
+                )
+            )
+            continue
+
+        # oversized block: split at ### Spoken line boundaries.
+        visual, spoken = _parse_visual_spoken(body)
+        header = f"## [{_s_to_ts(start_s)} – {_s_to_ts(end_s)}]"
+        if not spoken:
+            # no spoken-line boundaries — hard-split at sentence boundaries;
+            # each piece keeps the block's own header/timestamps.
+            for piece in _hard_split(body):
+                out.append(
+                    Chunk(
+                        doc_id=doc_id,
+                        chunk_index=start_index + len(out),
+                        start=start_s,
+                        end=end_s,
+                        chunk_markdown=f"{header}\n{piece}",
+                    )
+                )
+            continue
+
+        # group spoken lines into sub-chunks ≤ MAX_TOKENS words
+        groups: list[list[tuple[int, int, str]]] = []
+        cur: list[tuple[int, int, str]] = []
+        cur_words = 0
+        for ls, le, lt in spoken:
+            w = len(lt.split())
+            if cur and cur_words + w > MAX_TOKENS:
+                groups.append(cur)
+                cur, cur_words = [], 0
+            cur.append((ls, le, lt))
+            cur_words += w
+        if cur:
+            groups.append(cur)
+
+        for gi, group in enumerate(groups):
+            lines = [f"## [{_s_to_ts(group[0][0])} – {_s_to_ts(group[-1][1])}]"]
+            if gi == 0 and visual:
+                lines.append("### Visual")
+                lines.append(visual)
+            lines.append("### Spoken")
+            for ls, le, lt in group:
+                lines.append(f"[{_s_to_ts(ls)} – {_s_to_ts(le)}] {lt}")
+            out.append(
+                Chunk(
+                    doc_id=doc_id,
+                    chunk_index=start_index + len(out),
+                    start=group[0][0],
+                    end=group[-1][1],
+                    chunk_markdown="\n".join(lines),
+                )
+            )
+    return out
+
+
+def chunk_markdown(markdown: str, doc_id: str) -> list[Chunk]:
+    """Split canonical Markdown into chunks (see module docstring)."""
+    blocks = _parse_blocks(markdown)
+    if not blocks:
+        return []
+
+    page_blocks = [b for b in blocks if b["kind"] == "page"]
+    time_blocks = [b for b in blocks if b["kind"] == "time"]
+
+    chunks: list[Chunk] = []
+    chunks.extend(_page_chunks(page_blocks, doc_id, len(chunks)))
+    chunks.extend(_time_chunks(time_blocks, doc_id, len(chunks)))
+    # keep deterministic chunk_index order (page blocks first, then time blocks
+    # are not interleaved in v2 — one document is one type — but keep stable)
+    for i, c in enumerate(chunks):
+        c.chunk_index = i
+    return chunks
