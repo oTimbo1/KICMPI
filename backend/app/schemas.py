@@ -41,7 +41,10 @@ class ChunkOut(BaseModel):
     doc_id: str
     source: str
     title: str
-    page: int
+    type: str = "pdf"  # pdf | video | audio | image | text
+    page: Optional[int] = None
+    start: Optional[int] = None  # seconds — video/audio
+    end: Optional[int] = None  # seconds — video/audio
     score: float
     text: str
 

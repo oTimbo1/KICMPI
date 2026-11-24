@@ -14,19 +14,38 @@ import fitz  # PyMuPDF
 
 from ..config import settings
 from .prompts import PAGE_PROMPT
-from .vlm import describe_image
+from .vlm import VisionError, describe_image
 
 
-def extract_markdown(pdf_path: Path, source_name: str, title: str, language: str = "nl") -> str:
-    """Render each page → VLM → ``## Page N`` sections. Raises VisionError."""
+def extract_markdown(pdf_path: Path, source_name: str, title: str, language: str = "nl",
+                    on_page=None) -> str:
+    """Render each page → VLM → ``## Page N`` sections. Raises VisionError.
+
+    ``on_page(i, total)`` is called after each page (progress reporting)."""
     dpi = int(settings.get("pdf_render_dpi") or 150)
     doc = fitz.open(pdf_path)
     try:
         pages: list[tuple[int, str]] = []
+        failed = 0
+        total = len(doc)
         for i, page in enumerate(doc, start=1):
             pix = page.get_pixmap(dpi=dpi)
-            description = describe_image(pix.tobytes("png"), "image/png", PAGE_PROMPT)
+            try:
+                description = describe_image(pix.tobytes("png"), "image/png", PAGE_PROMPT)
+            except VisionError as e:
+                # transient single-page failure: keep an honest placeholder and
+                # continue — but if EVERY page failed the endpoint is down and the
+                # ingestion must fail (§5.5 — never half-index a document)
+                failed += 1
+                pages.append((i, f"(beschrijving mislukt: {e})"))
+                continue
             pages.append((i, description))
+            if on_page:
+                on_page(i, total)
+        if failed == len(pages):
+            raise VisionError(
+                "Het visie-model is niet bereikbaar — controleer het adres in Instellingen."
+            )
     finally:
         doc.close()
 

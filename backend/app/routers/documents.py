@@ -324,17 +324,24 @@ def _embedding_end(doc_type: str) -> int:
 
 def _describe_frames(uniq: list[dict], doc_id: str, p_from: int, p_to: int) -> list[dict]:
     """Visual-lane VLM calls with live detail ("frames: x/y") and a per-frame
-    failure note (a stuck frame must not kill the ingestion)."""
+    failure note (a stuck frame must not kill the ingestion). If EVERY frame
+    fails, the vision endpoint is down — the ingestion must fail (§5.5)."""
     total = len(uniq)
     frames: list[dict] = []
+    failed = 0
     for i, fr in enumerate(uniq):
         try:
             description = describe_image(fr["path"].read_bytes(), "image/jpeg", FRAME_PROMPT)
         except Exception as e:
+            failed += 1
             description = f"(beschrijving mislukt: {e})"
         frames.append({"t_s": fr["t_s"], "description": description})
         pct = p_from + int((i + 1) / max(total, 1) * (p_to - p_from))
         state.update(doc_id, status="describing", stage="describing", progress=pct, detail=f"frames: {i + 1}/{total}")
+    if failed == total:
+        raise RuntimeError(
+            "Het visie-model is niet bereikbaar — controleer het adres in Instellingen."
+        )
     return frames
 
 
@@ -358,8 +365,11 @@ def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) 
         # ── parsing / converter (type-specific stages) ──
         state.update(doc_id, status="parsing", stage="parsing", progress=5, detail=None)
         if doc_type == "pdf":
-            markdown = extract_markdown(src, source_name=filename, title=title, language=language)
-            state.update(doc_id, progress=30)
+            def _on_page(i: int, n: int) -> None:
+                state.update(doc_id, progress=5 + int(i / max(n, 1) * 25), detail=f"pagina {i}/{n}")
+
+            markdown = extract_markdown(src, source_name=filename, title=title, language=language, on_page=_on_page)
+            state.update(doc_id, progress=30, detail="markdown klaar")
         elif doc_type == "image":
             markdown = build_image_markdown(src, source_name=filename, title=title, language=language)
             state.update(doc_id, progress=30)

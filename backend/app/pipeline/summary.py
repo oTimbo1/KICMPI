@@ -22,9 +22,10 @@ from ..config import settings
 SYSTEM_PROMPT = (
     "Beantwoord de vraag uitsluitend op basis van de meegegeven chunks. "
     "Wees beknopt (2-5 zinnen). Vermeld bij elke bewering de bron in de vorm "
-    "[bestandsnaam, p. N] — gebruik de bestandsnaam en het paginanummer die bij "
-    "de chunk staan vermeld. Als de chunks het antwoord niet bevatten, zeg dan "
-    "expliciet dat er in het corpus geen antwoord gevonden is."
+    "[bestandsnaam, p. N] voor PDF/afbeeldingen, of [bestandsnaam, mm:ss] voor "
+    "video/audio — gebruik de bestandsnaam en het paginanummer of tijdstip dat "
+    "bij de chunk staat vermeld. Als de chunks het antwoord niet bevatten, zeg "
+    "dan expliciet dat er in het corpus geen antwoord gevonden is."
 )
 
 TIMEOUT_S = 60.0
@@ -45,13 +46,26 @@ def _model() -> str:
     return str(settings.get("summary_model") or "")
 
 
+def _fmt_mmss(s: int | float | None) -> str:
+    if s is None:
+        return "??:??"
+    m = int(s // 60)
+    sec = int(s % 60)
+    return f"{m:02d}:{sec:02d}"
+
+
 def _user_message(query: str, chunks: list[dict[str, Any]]) -> str:
     lines = [f"Vraag: {query}", "", "Chunks:"]
     for i, ch in enumerate(chunks, start=1):
         page = ch.get("page")
-        where = f"pagina {page}" if page else "zonder paginanummer"
+        start = ch.get("start")
+        where = "zonder paginanummer"
+        if page is not None:
+            where = f"pagina {page}"
+        elif start is not None:
+            where = f"tijdstip {_fmt_mmss(start)}"
         lines.append(f"[{i}] Bron: {ch.get('source', 'onbekend')}, {where}")
-        lines.append(str(ch.get("chunk_markdown", "")).strip())
+        lines.append(str(ch.get("chunk_markdown") or ch.get("text", "")).strip())
         lines.append("")
     return "\n".join(lines)
 
