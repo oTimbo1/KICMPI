@@ -373,4 +373,58 @@ The benchmark is **visual-only by design** (no audio transcription — that grou
 
 ## 12. Execution log
 
-*(to be filled in per phase as v2 is executed — same format as `PLAN_WEBAPP_V1.md` §12)*
+**v2 implementation (2026-11-23/24) — phases P1–P7 executed.** The full multimodal pipeline
+runs through the web UI: video (dual pipeline), audio, image, PDF (vision-only) and text all
+convert to the canonical Markdown, chunk, embed and store; search returns timestamps and the
+summary cites `[bron, mm:ss]`. Branch `v2-full-pipeline` (local commits — push is the owner's job).
+
+| Phase | Result |
+|---|---|
+| P1 — Backend foundation | ✅ Backend image + ffmpeg; per-type limits (PDF 100 / image 100 / audio 512 / video 5120 / text 25 MB); upload router generalized (extension + magic bytes + ffprobe + UTF-8 decode); manifest `type`/`ext`/`language`/`detail`; `start`/`end` payload + `start` index; nginx 5400m. Checkpoint: mp4/wav/png/txt uploads → manifest entry with correct type (ingestion errors cleanly); 2.1 GB file → 413; .exe → 415 |
+| P2 — Model clients & converters | ✅ `media.py`, `vlm.py`, `asr.py`, `prompts.py`, `merge.py`, `image.py`, `text.py`; PDF vision path (text-layer extractor removed). Checkpoint: VLM transcribes a rendered corpus-PDF page; ASR transcribes the example video's WAV (43 timed Dutch segments, monotonic); `build_video_markdown` → 69-block file structurally matching the benchmark. **Known issue:** frame_0069 intermittently hangs the VLM server — skipped with an honest placeholder note (owner to investigate in the VLM logs) |
+| P3 — Ingestion orchestrator | ✅ `_ingest` dispatch with §5.4 stages/progress bands + `detail`; §5.5 partial-failure policy; work-dir lifecycle (kept on error, removed on success). Checkpoint: example video walks `parsing → transcribing → describing (frames: x/y) → merging → chunking → embedding → stored` (100%); `{doc_id}.md` on the volume (69 blocks); manifest `chunks = 69`; visual-only video (`ffmpeg -an`) → 14 chunks + note `geen audiotrack gevonden`; audio-only mp4 → audio pipeline + note |
+| P4 — Chunker, payloads, search | ✅ v2 chunker (time blocks atomic; oversized blocks split at `### Spoken` line boundaries with re-headed sub-chunks; PDF path regression-identical); payload start/end; search response + summary citation prompt. **Fix:** search router passed `text` to the summary while `_user_message` read `chunk_markdown` — the summary always got empty chunks and abstained. ✅ Checkpoint: PDF regression identical (5 chunks, same content); GACS PDF (37 pp) → 31 chunks; waterstof PDF (17 pp) → 5 chunks; video chunks carry start/end (69/69); ground-truth queries return the expected window; summary cites `[file, mm:ss]` |
+| P5 — Frontend | ✅ v2 dropzone + language select (nl/en/de/fr), generic IngestProgress (step list per type + detail line), time chips + type badges in ChunkCard, 5 header dots, Settings cards active, Hero v2 copy. Checkpoint: full browser flow — video upload → live progress → stored; search results with time chips; source filename opens the video in a new tab and plays; VLM/ASR probes ✓; all 5 dots green; models-off state renders gracefully (red dots, honest Dutch error, zero console errors) |
+| P6 — Integration & runbook | ✅ README v2 (dual-pipeline architecture, runbook, troubleshooting); edge matrix; restart persistence; LAN check. Checkpoint: corrupt mp4 → 415 Dutch; unsupported ext → 415; oversize → 413; invalid language → 400; VLM down → honest Dutch error, 0 vectors stored; `down && up` → corpus + settings persist (105 chunks); app reachable at `192.168.69.12:8090` |
+| P7 — Benchmark validation | ⚠️ Pipeline works; **must-items M5/M6 fail** (VLM OCR errors — see below). Details in the benchmark results below |
+
+**Benchmark results (§9) — example video `Robotica_Technologie_12okt.mp4`, 2026-11-24:**
+
+- **Structure:** 69 `## [ts – ts]` blocks (expected ~45–60 — this footage has constant camera
+  motion, so pHash keeps more blocks; the boundary spot-checks all pass: cuts at 00:04/00:18/
+  00:36/00:58/01:14/01:20/01:58/02:22 all produce a block boundary at exactly the expected time,
+  delta +0 s). `duration: 00:02:25` header ✓.
+- **Audio lane:** 43 segments, monotonic, within `[0, duration]`, 96.7 % coverage of the 2 min 25 s ✓.
+- **Speech windows:** 40/69 blocks have `### Spoken` (2 s blocks often contain no line whose
+  midpoint falls inside; the benchmark's ~4–6 s runs would show more).
+- **Key-content checklist:** must-items M1 ✓ (Rutger + Programmaman*), M3 ✓, M4 ✓, M7 ✓ (6/6
+  in chunk), M8 ✓ — **M5 ✗** (event title screen mis-transcribed as "H2S Demo-spot /
+  Techniek & Technologie / De Knap, Vlissingen" instead of "KPI Demo-event / Robotica &
+  Technologie / 12 oktober 13:30–17:00 / De KAAP, Vlissingen"), **M6 ✗** (credits card
+  mis-transcribed "KiK|MPI" instead of "KicMPi"), **M2 ✗** (item retrievable via the direct
+  query "Michel Weeda" → top-1, but the associated "Sorama" query returns Sorama-branded
+  chunks without "Michel"). Should-items: S1 ✓ (the pipeline transcribed the actual content
+  "www.skyebase.be" — the benchmark's "www.skybase.be" is a typo; company is SkyeBase),
+  S2 ✓ (HILTI slogan in top-3 for query "HILTI"), S3 ~ ("DRIVING INNOVATION" mis-transcribed as
+  "BUILDING REVOLUTIONS"), S4 ✓, S5 ✓ (DJI), S6 ~ (FOOD/ENERGY/LOCK in top-3, WATER not in
+  top-3 for the banner query). Nice-to-haves: N1 ✓, N3 ✓, N4 ✓, N5 ✓, N6 ✓, N7 ✗ (Interreg sign
+  not in top-3 — minor).
+- **Ground-truth queries (§9.3):** 12/13 return the expected window in the top-3; summaries are
+  grounded and cite `[Robotica_Technologie_12okt.mp4, mm:ss]`. **Q7 fails** (theme banners:
+  top-3 are LOCK/ENERGY/FOOD chunks; WATER chunk not retrieved). Q1 summary cites 01:52 for
+  the location (window 01:54, ±); Q11 cites 01:30 (expected 01:20, ±).
+- **Root cause of the must-item failures:** the VLM mis-transcribes small/angled text at the
+  plan-fixed 1280 px frame scale (the benchmark's anticipated risk — see the §10 risk table).
+  The retrieval, summary and sync layers all work. **Follow-ups for the owner (not done here):**
+  (a) check the VLM terminal logs for frame_0069 (intermittently hangs); (b) consider a higher
+  frame scale / DPI for dense content; (c) re-run the benchmark after the owner's fixes.
+
+**Optional item — corpus-PDF quality comparison (vision vs v1 text-layer):** not re-run: the
+  v1 text-layer chunks were wiped (corpus was already empty at P1) and the v1 path is removed
+ in v2. The vision-path chunks were verified sane (waterstof PDF → 5 chunks; GACS PDF → 31
+ chunks, per-page Markdown readable and verbatim-ish).
+
+**State at handover:** stack running; corpus = `20251111_kic_mpi_-_gacs_presentatie_1.pdf`
+(31 chunks) + `20251211_-_kennismaking_met_123atex.eu_-_waterstof.pdf` (5 chunks) +
+`Robotica_Technologie_12okt.mp4` (69 chunks); settings point at
+`192.168.69.20:8081/8082/8084/8083`; mock mode off; all 5 header dots green.
