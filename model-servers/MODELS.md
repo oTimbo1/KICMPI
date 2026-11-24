@@ -92,7 +92,7 @@ curl http://<model-ip>:8082/v1/models    # Qwen3-8B   → expect {"data":[{"id":
 curl http://<model-ip>:8084/v1/models    # Qwen3-VL   → expect {"data":[{"id":"qwen3-vl-8b",...}]}
 curl http://<model-ip>:8083/v1/models    # whisper    → expect {"data":[{"id":"…",...}]}  (Lemonade)
 curl -s http://<model-ip>:8083/v1/audio/transcriptions \
-     -F "file=@<5s-audio.wav>" -F "model=whisper-large-v3" -F "language=nl" -F "response_format=verbose_json" \
+     -F "file=@<5s-audio.wav>" -F "model=Whisper-Large-v3" -F "language=nl" -F "response_format=verbose_json" \
      # → {"text":…,"language":"nl","duration":…,"segments":[{"start":…,"end":…,"text":…}, …]}
 ```
 
