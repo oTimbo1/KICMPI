@@ -307,8 +307,14 @@ curl http://localhost:6333/collections
 
 ## 10. Roadmap (next iterations)
 
-- **Benchmark validation** (P7): the example video + benchmark (`example-video/`, outside the
-  repo) — the full key-content checklist + ground-truth queries + structure/sync checks.
+**→ See `docs/V2_NEXT_STEPS.md` for the handover document** (known issues, the video-pipeline
+design gap, the 50+ minute presentation-video test plan, and the suggested task order).
+
+- **Video-pipeline redesign** to the owner's model (time-stamps first, multiple visuals per
+  time-stamp, all audio present in each window, explicit frame-change detection) — the main
+  remaining v2 work.
+- **Benchmark re-validation** after the fixes (must-items M5/M6, Q7 retrieval, speech windows).
+- **50+ minute presentation-video test** (`example-video/INNO-BREAK ism Equans - GACS.mp4`).
 - **Evaluation & tuning** (the core data-science work): evaluation set + metrics, retrieval
   quality experiments (chunk size/overlap, embedding model, top-k, hybrid/sparse retrieval),
   logged per CRISP-DM iteration for the report.

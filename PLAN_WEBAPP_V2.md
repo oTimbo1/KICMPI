@@ -428,3 +428,6 @@ summary cites `[bron, mm:ss]`. Branch `v2-full-pipeline` (local commits — push
 (31 chunks) + `20251211_-_kennismaking_met_123atex.eu_-_waterstof.pdf` (5 chunks) +
 `Robotica_Technologie_12okt.mp4` (69 chunks); settings point at
 `192.168.69.20:8081/8082/8084/8083`; mock mode off; all 5 header dots green.
+
+**→ Next steps:** see `docs/V2_NEXT_STEPS.md` (known issues, the video-pipeline design gap,
+the 50+ minute presentation-video test plan, suggested task order).
