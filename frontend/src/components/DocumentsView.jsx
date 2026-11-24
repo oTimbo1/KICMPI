@@ -3,7 +3,7 @@ import IngestProgress from './IngestProgress.jsx'
 import { deleteDocument, listDocuments, uploadDocument } from '../api/client.js'
 
 // Documents in one of these states are still processing → keep polling.
-const ACTIVE_STATUSES = ['uploaded', 'parsing', 'chunking', 'embedding']
+const ACTIVE_STATUSES = ['uploaded', 'parsing', 'transcribing', 'describing', 'merging', 'chunking', 'embedding']
 
 function formatDate(iso) {
   if (!iso) return '—'
@@ -20,6 +20,7 @@ export default function DocumentsView() {
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState(null)
   const [dragOver, setDragOver] = useState(false)
+  const [language, setLanguage] = useState('nl')
   const inputRef = useRef(null)
 
   const load = useCallback(async () => {
@@ -48,15 +49,10 @@ export default function DocumentsView() {
   async function handleFiles(files) {
     const file = files && files[0]
     if (!file) return
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
-    if (!isPdf) {
-      setUploadError('Alleen PDF-bestanden worden (nog) ondersteund.')
-      return
-    }
     setUploadError(null)
     setUploading(true)
     try {
-      await uploadDocument(file)
+      await uploadDocument(file, language)
       await load()
     } catch (e) {
       setUploadError(e.message)
@@ -106,20 +102,36 @@ export default function DocumentsView() {
           <input
             ref={inputRef}
             type="file"
-            accept="application/pdf,.pdf"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.gif,.tiff,.tif,.mp4,.mov,.mkv,.webm,.m4v,.avi,.wav,.mp3,.m4a,.ogg,.flac,.txt,.md"
             className="hidden"
             onChange={(e) => handleFiles(e.target.files)}
           />
           {uploading ? (
             <p className="font-semibold text-kicmpi-slate">Uploaden…</p>
           ) : (
-            <p className="text-kicmpi-slate">
-              <span className="font-semibold text-kicmpi-blue">Sleep een PDF hierheen</span> of klik om
-              te kiezen
-              <span className="mt-1 block text-sm text-kicmpi-muted">
-                PDF met tekstlaag · max. 25 MB · de RAG-pijplijn start direct
-              </span>
-            </p>
+            <>
+              <p className="text-kicmpi-slate">
+                <span className="font-semibold text-kicmpi-blue">Sleep een bestand hierheen</span> of klik
+                om te kiezen
+                <span className="mt-1 block text-sm text-kicmpi-muted">
+                  PDF · video (mp4/mov/mkv/webm/m4v/avi) · audio (wav/mp3/m4a/ogg/flac) · afbeelding (png/jpg/jpeg/webp/bmp/gif/tiff) · tekst (txt/md) · max. 5 GB (video)
+                </span>
+              </p>
+              <label className="mt-4 inline-flex items-center gap-2 text-sm text-kicmpi-slate">
+                Taal van het bestand
+                <select
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value)}
+                  className="rounded-full border border-kicmpi-line bg-white px-3 py-1.5"
+                  title="Gebruik voor audio/video (ASR + koptekst)"
+                >
+                  <option value="nl">Nederlands (nl)</option>
+                  <option value="en">English (en)</option>
+                  <option value="de">Deutsch (de)</option>
+                  <option value="fr">Français (fr)</option>
+                </select>
+              </label>
+            </>
           )}
         </div>
         {uploadError && (
@@ -138,7 +150,7 @@ export default function DocumentsView() {
           <div className="py-8 text-center">
             <p className="font-semibold text-kicmpi-slate">Nog geen documenten</p>
             <p className="mt-1 text-sm text-kicmpi-muted">
-              Sleep een PDF hierboven om de RAG-pijplijn te zien draaien.
+              Sleep een PDF, video, audio, afbeelding of tekst hierboven om de RAG-pijplijn te zien draaien.
             </p>
           </div>
         ) : (
@@ -161,7 +173,7 @@ export default function DocumentsView() {
                         href={`/api/documents/${doc.doc_id}/file`}
                         target="_blank"
                         rel="noreferrer"
-                        title="Open het originele PDF-bestand in een nieuw tabblad"
+                        title="Open het originele bestand in een nieuw tabblad"
                         className="line-clamp-2 font-medium text-kicmpi-ink underline-offset-2 hover:text-kicmpi-blue hover:underline"
                       >
                         {doc.filename}

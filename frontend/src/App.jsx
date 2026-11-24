@@ -18,6 +18,8 @@ const OFFLINE_STATUS = {
   qdrant: { ok: false },
   embedding: { ok: false },
   summary: { ok: false },
+  vlm: { ok: false },
+  asr: { ok: false },
 }
 
 export default function App() {

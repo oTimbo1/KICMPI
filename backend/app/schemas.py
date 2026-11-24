@@ -77,6 +77,8 @@ class StatusResponse(BaseModel):
     qdrant: EndpointStatus
     embedding: EndpointStatus
     summary: EndpointStatus
+    vlm: EndpointStatus
+    asr: EndpointStatus
     # Browser-reachable URL of the Qdrant dashboard ("" = let the frontend
     # derive it from the app's own host + port 6333). The header's Qdrant
     # status dot links here in a new tab.

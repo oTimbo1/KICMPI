@@ -1,20 +1,50 @@
-// 4-step live pipeline progress: Lezen → Chunken → Embedden → Opgeslagen (PLAN §6 View 1).
-const STEPS = ['Lezen', 'Chunken', 'Embedden', 'Opgeslagen']
+// v2 live pipeline progress — step list derived from the document's type
+// (PLAN §5.4): parsing → transcribing → describing → merging → chunking →
+// embedding → stored, with the live `detail` line (e.g. "frames: 34/72").
+const STEPS_BY_TYPE = {
+  pdf: [
+    { key: 'parsing', label: 'Lezen' },
+    { key: 'chunking', label: 'Chunken' },
+    { key: 'embedding', label: 'Embedden' },
+    { key: 'stored', label: 'Opgeslagen' },
+  ],
+  image: [
+    { key: 'parsing', label: 'Lezen' },
+    { key: 'chunking', label: 'Chunken' },
+    { key: 'embedding', label: 'Embedden' },
+    { key: 'stored', label: 'Opgeslagen' },
+  ],
+  text: [
+    { key: 'parsing', label: 'Lezen' },
+    { key: 'chunking', label: 'Chunken' },
+    { key: 'embedding', label: 'Embedden' },
+    { key: 'stored', label: 'Opgeslagen' },
+  ],
+  audio: [
+    { key: 'parsing', label: 'Extraheren' },
+    { key: 'transcribing', label: 'Transcriptie' },
+    { key: 'chunking', label: 'Chunken' },
+    { key: 'embedding', label: 'Embedden' },
+    { key: 'stored', label: 'Opgeslagen' },
+  ],
+  video: [
+    { key: 'parsing', label: 'Media prep' },
+    { key: 'transcribing', label: 'Transcriptie' },
+    { key: 'describing', label: 'Beschrijven' },
+    { key: 'merging', label: 'Merge' },
+    { key: 'chunking', label: 'Chunken' },
+    { key: 'embedding', label: 'Embedden' },
+    { key: 'stored', label: 'Opgeslagen' },
+  ],
+}
 
 function stepIndex(doc) {
-  switch (doc.status) {
-    case 'uploaded':
-    case 'parsing':
-      return 0
-    case 'chunking':
-      return 1
-    case 'embedding':
-      return 2
-    case 'stored':
-      return 4
-    default:
-      return -1
-  }
+  const steps = STEPS_BY_TYPE[doc.type] || STEPS_BY_TYPE.pdf
+  const i = steps.findIndex((s) => s.key === doc.stage)
+  if (i >= 0) return i
+  if (doc.status === 'stored') return steps.length
+  if (doc.status === 'uploaded') return -1
+  return 0
 }
 
 export default function IngestProgress({ doc }) {
@@ -28,17 +58,18 @@ export default function IngestProgress({ doc }) {
   if (doc.status === 'stored') {
     return (
       <p className="mt-1 text-xs text-kicmpi-muted">
-        Opgeslagen · {doc.chunks} chunks
+        Opgeslagen · {doc.chunks} chunks{doc.detail && doc.detail !== 'Opgeslagen' ? ` · ${doc.detail}` : ''}
       </p>
     )
   }
 
+  const steps = STEPS_BY_TYPE[doc.type] || STEPS_BY_TYPE.pdf
   const active = stepIndex(doc)
   return (
     <div className="mt-2" title="RAG-pijplijn in actie">
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
-        {STEPS.map((label, i) => (
-          <span key={label} className="flex items-center gap-1">
+        {steps.map((step, i) => (
+          <span key={step.key} className="flex items-center gap-1">
             <StepDot done={i < active} current={i === active} />
             <span
               className={`text-[11px] ${
@@ -49,9 +80,9 @@ export default function IngestProgress({ doc }) {
                     : 'text-kicmpi-muted'
               }`}
             >
-              {label}
+              {step.label}
             </span>
-            {i < STEPS.length - 1 && <span className="mx-0.5 text-[10px] text-kicmpi-muted">→</span>}
+            {i < steps.length - 1 && <span className="mx-0.5 text-[10px] text-kicmpi-muted">→</span>}
           </span>
         ))}
       </div>
@@ -61,6 +92,9 @@ export default function IngestProgress({ doc }) {
           style={{ width: `${doc.progress || 0}%` }}
         />
       </div>
+      {doc.detail && (
+        <p className="mt-1 text-[11px] font-medium text-kicmpi-muted">{doc.detail}</p>
+      )}
     </div>
   )
 }
