@@ -29,6 +29,7 @@ while true; do
       --ctx-size 16384 \
       --flash-attn on \
       --host 0.0.0.0 \
+      --image-min-tokens 1024 \
       --jinja \
       --mmproj "$MMPROJ" \
       --model "$MODEL" \

@@ -74,7 +74,7 @@ MODEL=~/AI/models/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf ./start-qwen3-8b.sh   # → http
 ./start-lemonade.sh     # → http://<this-ip>:8083   (binds 0.0.0.0:8083 → container 13305)
 ```
 
-Run each in its own terminal/tmux pane (or `nohup ... &`). The Lemonade container is a plain `docker run` with `--restart unless-stopped` — manage it with `docker stop` / `docker start` / `docker logs -f lemonade-server`.
+Run each in its own terminal/tmux pane (or `nohup ... &`). The Lemonade container is a plain `docker run` with `--restart unless-stopped`; after start, `start-lemonade.sh` drops into an interactive control panel in the same terminal (status / stop / restart / stop+remove / stream logs / quit). Plain `docker stop` / `docker start` / `docker logs -f lemonade-server` work from any terminal as before.
 
 > ⚠️ **BGE-M3 `--batch-size` (2026-11-03, found during integration):** the physical batch
 > must be able to fit a single long input. The web app's Markdown chunks target ≤ ~500
@@ -83,6 +83,11 @@ Run each in its own terminal/tmux pane (or `nohup ... &`). The Lemonade containe
 > `--ubatch-size 512` unchanged). **If the embedding server is currently running with the
 > old value, restart it with this script** — or leave it: the web app defensively
 > segment-averages any input > 400 words, so it works either way (8192 is just cleaner).
+
+> ⚠️ **Qwen3-VL `--image-min-tokens` (2026-11-25, model system):** the llama.cpp server
+> warns that Qwen3-VL models should run with `--image-min-tokens` set explicitly; the
+> script now passes **`--image-min-tokens 1024`** (the value the server recommends).
+> **If the VLM server is still running with the old flag set, restart it with this script.**
 
 ## 5. Verify (from the app host, or any LAN machine)
 
