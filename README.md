@@ -320,14 +320,11 @@ curl http://localhost:6333/collections
 
 ## 10. Roadmap (next iterations)
 
-**→ See `docs/V2_NEXT_STEPS.md` for the handover document** (known issues, the video-pipeline
-design gap, the 50+ minute presentation-video test plan, and the suggested task order).
+**→ See `docs/V2_NEXT_STEPS.md` for the handover document** (known issues, what is resolved,
+the remaining work).
 
-- **Video-pipeline redesign** to the owner's model (time-stamps first, multiple visuals per
-  time-stamp, all audio present in each window, explicit frame-change detection) — the main
-  remaining v2 work.
-- **Benchmark re-validation** after the fixes (must-items M5/M6, Q7 retrieval, speech windows).
-- **50+ minute presentation-video test** (`example-video/INNO-BREAK ism Equans - GACS.mp4`).
+- **frame_0069 (owner)** — check the VLM terminal logs on `192.168.69.20` for the intermittent
+  hang and decide on a mitigation (see `docs/V2_NEXT_STEPS.md` §4.1).
 - **Evaluation & tuning** (the core data-science work): evaluation set + metrics, retrieval
   quality experiments (chunk size/overlap, embedding model, top-k, hybrid/sparse retrieval),
   logged per CRISP-DM iteration for the report.
