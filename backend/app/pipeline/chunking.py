@@ -40,6 +40,7 @@ _TIME_RE = re.compile(
 )
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
 _LINE_TS_RE = re.compile(r"^\[(\d{2}:\d{2}:\d{2}) – (\d{2}:\d{2}:\d{2})\]\s*(.+)$")
+_VISUAL_RANGE_RE = re.compile(r"^\[(\d{2}:\d{2}:\d{2}) – (\d{2}:\d{2}:\d{2})\]\s*$")
 
 
 def _ts_to_s(ts: str) -> int:
@@ -225,25 +226,67 @@ def _page_chunks(blocks: list[dict], doc_id: str, start_index: int) -> list[Chun
 
 # ── media blocks (video/audio) ───────────────────────────────────────────────
 
-def _parse_visual_spoken(body: str) -> tuple[str, list[tuple[int, int, str]]]:
-    """Return (visual_text, [(start_s, end_s, text), ...]) for a time block."""
-    visual_parts: list[str] = []
+def _parse_visual_entries(body: str, default_start: int, default_end: int) -> list[dict]:
+    """Return ``[{start_s, end_s, text}]`` for the visual section of a time block.
+
+    Each entry is a bare ``[start – end]`` range line followed by a (possibly
+    multi-line) description. A visual section with no range lines (e.g. the
+    pre-restructure format) yields a single entry covering the block's own
+    range.
+    """
+    entries: list[dict] = []
+    in_visual = False
+    cur: dict | None = None
+
+    def _flush() -> None:
+        nonlocal cur
+        if cur is not None:
+            text = "\n".join(cur["lines"]).strip()
+            if text:
+                entries.append({"start_s": cur["start_s"], "end_s": cur["end_s"], "text": text})
+        cur = None
+
+    for line in body.splitlines():
+        s = line.strip()
+        if s == "### Visual":
+            in_visual = True
+            continue
+        if s == "### Spoken":
+            in_visual = False
+            _flush()
+            continue
+        if not in_visual:
+            continue
+        m = _VISUAL_RANGE_RE.match(s)
+        if m:
+            _flush()
+            cur = {"start_s": _ts_to_s(m.group(1)), "end_s": _ts_to_s(m.group(2)), "lines": []}
+            continue
+        if cur is None:
+            cur = {"start_s": default_start, "end_s": default_end, "lines": []}
+        cur["lines"].append(line)
+    _flush()
+    return entries
+
+
+def _parse_spoken_lines(body: str) -> list[tuple[int, int, str]]:
+    """Return ``[(start_s, end_s, text), ...]`` for the spoken section."""
     spoken: list[tuple[int, int, str]] = []
     in_visual = False
     for line in body.splitlines():
-        if line.strip() == "### Visual":
+        s = line.strip()
+        if s == "### Visual":
             in_visual = True
             continue
-        if line.strip() == "### Spoken":
+        if s == "### Spoken":
             in_visual = False
             continue
-        m = _LINE_TS_RE.match(line.strip())
+        if in_visual:
+            continue
+        m = _LINE_TS_RE.match(s)
         if m:
             spoken.append((_ts_to_s(m.group(1)), _ts_to_s(m.group(2)), m.group(3)))
-            continue
-        if in_visual:
-            visual_parts.append(line)
-    return "\n".join(visual_parts).strip(), spoken
+    return spoken
 
 
 def _time_chunks(blocks: list[dict], doc_id: str, start_index: int) -> list[Chunk]:
@@ -265,53 +308,60 @@ def _time_chunks(blocks: list[dict], doc_id: str, start_index: int) -> list[Chun
             )
             continue
 
-        # oversized block: split at ### Spoken line boundaries.
-        visual, spoken = _parse_visual_spoken(body)
-        header = f"## [{_s_to_ts(start_s)} – {_s_to_ts(end_s)}]"
-        if not spoken:
-            # no spoken-line boundaries — hard-split at sentence boundaries;
-            # each piece keeps the block's own header/timestamps.
-            for piece in _hard_split(body):
-                out.append(
-                    Chunk(
-                        doc_id=doc_id,
-                        chunk_index=start_index + len(out),
-                        start=start_s,
-                        end=end_s,
-                        chunk_markdown=f"{header}\n{piece}",
-                    )
-                )
-            continue
+        # oversized block: treat each visual entry and each spoken line as an
+        # atomic unit, group them in time order into ≤ MAX_TOKENS sub-chunks.
+        visual_entries = _parse_visual_entries(body, start_s, end_s)
+        spoken = _parse_spoken_lines(body)
+        units: list[tuple[str, int, int, str]] = [
+            ("visual", v["start_s"], v["end_s"], v["text"]) for v in visual_entries
+        ] + [("spoken", ls, le, lt) for ls, le, lt in spoken]
+        units.sort(key=lambda u: (u[1], 0 if u[0] == "visual" else 1))
+        # hard-split any oversized visual entry at sentence boundaries
+        expanded: list[tuple[str, int, int, str]] = []
+        for kind, us, ue, text in units:
+            if kind == "visual" and len(text.split()) > MAX_TOKENS:
+                for piece in _hard_split(text):
+                    expanded.append(("visual", us, ue, piece))
+            else:
+                expanded.append((kind, us, ue, text))
 
-        # group spoken lines into sub-chunks ≤ MAX_TOKENS words
-        groups: list[list[tuple[int, int, str]]] = []
-        cur: list[tuple[int, int, str]] = []
+        groups: list[list[tuple[str, int, int, str]]] = []
+        cur: list[tuple[str, int, int, str]] = []
         cur_words = 0
-        for ls, le, lt in spoken:
-            w = len(lt.split())
+        for kind, us, ue, text in expanded:
+            w = len(text.split())
             if cur and cur_words + w > MAX_TOKENS:
                 groups.append(cur)
                 cur, cur_words = [], 0
-            cur.append((ls, le, lt))
+            cur.append((kind, us, ue, text))
             cur_words += w
         if cur:
             groups.append(cur)
 
-        for gi, group in enumerate(groups):
-            lines = [f"## [{_s_to_ts(group[0][0])} – {_s_to_ts(group[-1][1])}]"]
-            if gi == 0 and visual:
+        for group in groups:
+            g_start = group[0][1]
+            g_end = group[-1][2]
+            lines = [f"## [{_s_to_ts(g_start)} – {_s_to_ts(g_end)}]"]
+            vis = [(us, ue, text) for kind, us, ue, text in group if kind == "visual"]
+            spo = [(us, ue, text) for kind, us, ue, text in group if kind == "spoken"]
+            if vis:
                 lines.append("### Visual")
-                lines.append(visual)
-            lines.append("### Spoken")
-            for ls, le, lt in group:
-                lines.append(f"[{_s_to_ts(ls)} – {_s_to_ts(le)}] {lt}")
+                for us, ue, text in vis:
+                    lines.append(f"[{_s_to_ts(us)} – {_s_to_ts(ue)}]")
+                    lines.append(text)
+                    lines.append("")
+            if spo:
+                lines.append("### Spoken")
+                for us, ue, text in spo:
+                    lines.append(f"[{_s_to_ts(us)} – {_s_to_ts(ue)}] {text}")
+            chunk_md = "\n".join(lines).strip()
             out.append(
                 Chunk(
                     doc_id=doc_id,
                     chunk_index=start_index + len(out),
-                    start=group[0][0],
-                    end=group[-1][1],
-                    chunk_markdown="\n".join(lines),
+                    start=g_start,
+                    end=g_end,
+                    chunk_markdown=chunk_md,
                 )
             )
     return out

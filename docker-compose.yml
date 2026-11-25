@@ -46,8 +46,9 @@ services:
       # 1 = deterministic mock embedder (offline development fallback only, off by default)
       EMBED_MOCK: ${EMBED_MOCK:-0}
       # v2 media pipeline (PLAN_WEBAPP_V2.md §4.6)
-      FRAME_FPS: ${FRAME_FPS:-0.5}
-      PHASH_THRESHOLD: ${PHASH_THRESHOLD:-8}
+      VIDEO_WINDOW_S: ${VIDEO_WINDOW_S:-30}
+      VIDEO_SCENE_THRESHOLD: ${VIDEO_SCENE_THRESHOLD:-0.4}
+      FRAME_WIDTH: ${FRAME_WIDTH:-1920}
       PDF_RENDER_DPI: ${PDF_RENDER_DPI:-150}
       ASR_LANG: ${ASR_LANG:-nl}
       ASR_TIMEOUT_S: ${ASR_TIMEOUT_S:-1800}

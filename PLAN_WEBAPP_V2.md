@@ -86,7 +86,7 @@ Interview: man in beige jacket, lower-third "Rutger van der Male — Programmama
 
 Rules:
 
-- **Video:** one `## [start – end]` block per **unique frame** (after dedup, §4.4); `start` = the frame's video time, `end` = next block's start (or duration). Each block has `### Visual` (the visual model's output for that frame) and `### Spoken` (the ASR lines whose midpoint falls inside the window, **each line keeping its own inline timestamp**). If a window has no speech, `### Spoken` is omitted (not an empty section).
+- **Video:** one `## [start – end]` block per **fixed time-stamp window** (`VIDEO_WINDOW_S`, default 30 s — defined first, before any content is processed). Each block has `### Visual` (one bare `[start – end]` range line + the VLM description per scene whose range overlaps the window — a window may contain multiple visuals) and `### Spoken` (**every ASR line whose time range overlaps the window**, each line keeping its own inline timestamp — no speech is lost at window edges). If a window has no speech, `### Spoken` is omitted (not an empty section).
 - **Audio:** fixed 30 s windows (`[00:00:00 – 00:00:30]`, …), `### Spoken` only, same inline line timestamps.
 - **PDF / image:** exactly v1's contract — `## Page N` sections (image = a single `## Page 1`).
 - **Text (txt/md):** header block only, then the file content verbatim (wrapped as one section if it has no `##` structure of its own).
@@ -100,12 +100,13 @@ upload mp4
   │
   ├─ ffprobe (container) → has_video? has_audio? duration
   │
-  ├─ AUDIO LANE (if has_audio)              ├─ VISUAL LANE (if has_video)
-  │  ffmpeg -vn -ac 1 -ar 16000 → WAV 16k  │  ffmpeg -vf fps=0.5 → frames (jpg 1280px)
-  │  POST {ASR}/v1/audio/transcriptions     │  pHash-dedup consecutive frames
-  │  → segments [{start,end,text}, …]       │  → unique frames (keep 1st frame of each run)
-  │                                          │  POST {VLM}/v1/chat/completions per frame
-  │                                          │  (base64 image, fixed prompt) → description
+  ├─ AUDIO LANE (if has_audio)                    ├─ VISUAL LANE (if has_video)
+  │  ffmpeg -vn -ac 1 -ar 16000 → WAV 16k        │  ffmpeg select='gt(scene,T)' → cut times
+  │  split into 60 s windows                      │  build scenes [cut_i, cut_{i+1})
+  │  POST {ASR}/v1/audio/transcriptions per        │  per scene: sample 50 % + 95 % frames
+  │  window → segments (offset by window start)    │  (2 frames if they differ strongly)
+  │                                               │  POST {VLM}/v1/chat/completions per frame
+  │                                               │  (base64 image, fixed prompt) → description
   │                                          │
   └────────────┬─────────────────────────────┘
                ▼
@@ -115,9 +116,24 @@ upload mp4
 ```
 
 - **One upload → one ingestion job → one Markdown file → one set of chunks.** The two lanes run **sequentially inside the job** (audio first — it's the faster lane and its segments are needed for the merge; then the visual lane). "Synchronous" is guaranteed by the merge, not by parallelism: both lanes' outputs are aligned by timestamp before anything is stored, so a partial failure of one lane is detectable *before* anything enters the index (§5.5 partial-failure policy).
-- **Frame timing is deterministic:** with fixed `fps=0.5`, frame *N* corresponds to video time `(N−1) × 2` seconds. Dedup never shifts timestamps: a run of near-identical frames keeps the *first* frame's time as the block start.
-- **Speech→block assignment:** an ASR line is assigned to the block whose `[start, end)` contains the line's **midpoint**. Lines keep their own inline timestamps, so sub-second sync is preserved in the text itself.
-- The 2-minute example video is the development target; 50-minute presentations are **best-effort** (sprint-plan Risk 1, unchanged): `FRAME_FPS` is a config value (default 0.5; 0.25 for long content), and pHash dedup is what makes presentation-style footage tractable (a static slide produces ~1 unique frame, not hundreds).
+- **Explicit scene-change detection (deterministic):** ffmpeg `select='gt(scene,T)'` + `showinfo`
+  defines the cut times first — the video is cut into those scenes; every (major) frame-change is
+  processed. A static slide produces one scene; a heterogeneous scene (motion, or a fade inside the
+  scene — e.g. the fast white-out into the end credits, which the detector cannot catch) produces
+  two frames (50 % + 95 %), both described, so transient content (lower-thirds) and end-of-scene
+  content (credits card) are not lost. Frames are sent to the VLM at `min(source_width, FRAME_WIDTH)`
+  (default 1920 px — never upscaled beyond the source).
+- **All audio present in each time-stamp:** an ASR line is assigned to every block whose
+  `[start, end)` it overlaps (a line spanning a boundary appears in both windows — no speech is
+  lost at window edges). Lines keep their own inline timestamps, so sub-second sync is preserved.
+- **Time-stamps are defined first:** fixed windows of `VIDEO_WINDOW_S` (default 30 s, matches the
+  audio lane) are defined before any content is processed; the video is cut into those pieces,
+  then each piece is processed (visuals + audio present in it).
+- **Long audio:** the WAV is split into 60 s windows before transcription (the ASR endpoint
+  rejects very large single payloads — HTTP 413); segment timestamps are offset by the window start.
+- The 2-minute example video is the development target; 50-minute presentations are the stress
+  test (sprint-plan Risk 1, unchanged): scene detection + per-scene VLM calls keep long content
+  tractable (a static slide produces one frame, not hundreds).
 
 ### 4.4 Merge & chunking rules (the sync guarantee)
 
@@ -125,7 +141,7 @@ upload mp4
 - **Chunker v2 rules:**
   1. Boundaries: `## Page N` (pdf/image) **or** `## [ss:ss:ss – ss:ss:ss]` (video/audio).
   2. PDF/image blocks: unchanged v1 behaviour (merge small, 200–350 words target, ~15 % overlap, hard split).
-  3. Media blocks: **never merged across block boundaries** (a chunk never spans two windows); a block is emitted as-is when ≤ 350 words; **oversized blocks are split at `### Spoken` line boundaries** (lines are the atomic unit with real timestamps), and each sub-chunk is **re-headed with a real timestamp range** taken from the first/last line it contains (`## [line_start – line_end]`); the `### Visual` text goes to the first sub-chunk (the visual state it describes spans the whole window).
+  3. Media blocks: **never merged across block boundaries** (a chunk never spans two windows); a block is emitted as-is when ≤ 350 words; **oversized blocks are split at visual-entry and `### Spoken` line boundaries** (each entry is an atomic unit with real timestamps), and each sub-chunk is **re-headed with a real timestamp range** taken from the first/last unit it contains (`## [line_start – line_end]`); the `### Visual` section is distributed across sub-chunks (each visual entry goes to the sub-chunk containing it).
   4. Payload per chunk: `{chunk_id, doc_id, source, title, type, page?, start?, end?, chunk_index, language, chunk_markdown}` — `page` for pdf/image, `start`/`end` (int seconds) for video/audio.
 - Qdrant: payload index added for `start` (integer). `type` index already exists.
 
@@ -150,18 +166,18 @@ Unchanged: `frontend` (nginx + React, `0.0.0.0:8090`) → `backend` (FastAPI) �
 - **Backend image:** `python:3.12-slim` + `apt-get install ffmpeg` (media prep only, C7). Image grows ~300–500 MB; acceptable, documented.
 - **Volumes:** `uploads` now also holds `{doc_id}.mp4/.wav/.jpg/.txt` originals + `{doc_id}.md` + a per-doc work dir `{doc_id}_work/` (extracted WAV, frames). Work dir is **removed on success, kept on error** (debuggability). `config`, `qdrant_storage` unchanged. **No settings migration needed** — `vlm_*`/`asr_*` keys already exist in `OVERRIDABLE` and in the Settings UI.
 - **Upload limits** (`env`, per type, MB): PDF 100 · image 100 · audio 512 · **video 5120** · text 25. (v1's single 25 MB limit is superseded; 5 GB gives headroom for the 50+ minute KicMPi presentations at ~2 GB each.)
-- New backend deps: `pillow`, `imagehash` (pHash dedup). New config keys: `FRAME_FPS=0.5`, `PHASH_THRESHOLD=8`, `PDF_RENDER_DPI=150`, `ASR_LANG=nl` (**fallback default only** — the per-upload UI dropdown overrides it, §6), `ASR_TIMEOUT_S=1800`, `VLM_TIMEOUT_S=120`, per-type `UPLOAD_MAX_MB_*`.
+- New backend deps: `pillow`. New config keys: `VIDEO_WINDOW_S=30` (time-stamp window, matches the audio lane), `VIDEO_SCENE_THRESHOLD=0.4` (explicit scene-change detection), `FRAME_WIDTH=1920` (frame scale — capped at the source width), `PDF_RENDER_DPI=150`, `ASR_LANG=nl` (**fallback default only** — the per-upload UI dropdown overrides it, §6), `ASR_TIMEOUT_S=1800`, `VLM_TIMEOUT_S=120`, per-type `UPLOAD_MAX_MB_*`.
 
 ## 5. Backend specification (file by file)
 
 | File | v2 change |
 |---|---|
 | `app/config.py` | add the new config keys (§4.6); `OVERRIDABLE` unchanged (vlm/asr already listed) |
-| `app/pipeline/media.py` *(new)* | `probe(path)` → `{has_video, has_audio, duration_s}` via `ffprobe -print_format json`; `extract_audio_16k(in, out)`; `extract_frames(in, out_dir, fps)`; `dedup_frames(frames)` → `[{path, t_s}]` via imagehash pHash (Hamming ≤ `PHASH_THRESHOLD` ⇒ same run; first frame of run kept) |
+| `app/pipeline/media.py` *(new)* | `probe(path)` → `{has_video, has_audio, duration_s, width, height}` via `ffprobe -print_format json`; `extract_audio_16k(in, out)`; `split_wav_windows(wav, out_dir, window_s)` → `[{start_s, end_s, path}]` (60 s windows for per-window ASR); `detect_scene_cuts(path, threshold)` → `[t_s]` (explicit frame-change detection); `build_scenes(path, threshold, duration_s)` → `[{start_s, end_s}]`; `pick_scene_frames(path, start_s, end_s, out_dir, index, width)` → `[(t_s, frame_path)]` (1 or 2 frames — 50 % + 95 %, 2 frames if they differ strongly) |
 | `app/pipeline/vlm.py` *(new)* | `describe_image(image_bytes, mime, prompt) -> str` — OpenAI multimodal chat completion (base64 data URL), model from settings |
 | `app/pipeline/asr.py` *(new)* | `transcribe(wav_path, lang) -> list[Segment(start_s, end_s, text)]` — `POST /v1/audio/transcriptions`, `response_format=verbose_json` |
 | `app/pipeline/prompts.py` *(new)* | versioned converter prompts (Dutch): VLM page prompt ("Convert this document page to clean Markdown: transcribe all text and code verbatim, describe figures/diagrams/tables, keep reading order"), VLM frame prompt ("Transcribe all visible text verbatim (keep the original language); briefly describe the scene/layout in Dutch"), both with a `PROMPT_VERSION` constant (reproducible ingestion, tooling doc §3.9) |
-| `app/pipeline/merge.py` *(new)* | `build_video_markdown(meta, frames, segments) -> str`; `build_audio_markdown(meta, segments) -> str` — implement §4.2/§4.4 exactly (block per unique frame; 30 s audio windows; midpoint assignment; inline line timestamps) |
+| `app/pipeline/merge.py` *(new)* | `build_video_markdown(meta, scenes, segments, window_s) -> str`; `build_audio_markdown(meta, segments, window_s) -> str` — implement §4.2/§4.4 exactly (block per time-stamp window; all audio present in each window; inline line timestamps) |
 | `app/pipeline/pdf.py` | vision path only: render pages (PyMuPDF `get_pixmap(dpi=150)`) → `vlm.describe_image` per page → `## Page N`; **no text-layer fallback** (Q2) — if the vision endpoint is down, the upload fails before chunking with the Dutch message "Het visie-model is niet bereikbaar" |
 | `app/pipeline/image.py` *(new)* | PIL open (validity + orientation fix) → VLM → `# title` + header (`type: image`) + `## Page 1` |
 | `app/pipeline/text.py` *(new)* | read UTF-8 (latin-1 fallback) → header block + verbatim content |
@@ -338,7 +354,7 @@ The benchmark is **visual-only by design** (no audio transcription — that grou
 | Lemonade image pull / first-run model load friction on the model system | Medium | 24 GB card is comfortable; q5_0/turbo fallbacks; the P0 checkpoint fails loudly if the image or model is wrong |
 | HF model file names drift again (as happened with the q8_0 file) | Medium | §7.3.2 documents the *current* names; the P0 checkpoint fails loudly if the file is wrong; the Lemonade registry/UI controls the model file, so a swap is a Lemonade-side change |
 | VLM OCR misses small/angled text (credits card, tablet UI) | Medium-High | 150 DPI default + `PDF_RENDER_DPI` knob (200 for dense slides); the frame prompt asks for verbatim transcription; the benchmark's must-item checklist catches regressions in P7 |
-| 50-minute real presentations → long visual lane (hundreds of frames) | Known (sprint Risk 1) | `FRAME_FPS` config (0.25 for long content) + pHash dedup; best-effort status unchanged; ingestion is a background job with live progress — a 30–60 min job is visible, not a crash |
+| 50-minute real presentations → long visual lane (hundreds of frames) | Known (sprint Risk 1) | scene-change detection (`VIDEO_SCENE_THRESHOLD`) + per-scene VLM calls; best-effort status unchanged; ingestion is a background job with live progress — a 30–60 min job is visible, not a crash |
 | Backend image bloat (ffmpeg) | Low | one-time ~300–500 MB; documented in README §architecture |
 | Long ASR request times out mid-ingestion | Low | the app's 1800 s client timeout (`ASR_TIMEOUT_S`) bounds it; failure = clean manifest error, nothing indexed |
 | Qdrant payload growth (markdown in payload, as v1) | Low | media chunks are small (time-block sized); corpus is small at concept scale |
@@ -348,7 +364,7 @@ The benchmark is **visual-only by design** (no audio transcription — that grou
 
 **Decisions (recorded here, per the process thread):**
 
-1. **Sync model:** one canonical file; one `## [start – end]` block per unique frame containing *both* `### Visual` and `### Spoken` for the same window; chunker keeps blocks atomic → **one chunk per window** (the "same timestamps in the same chunk" option). Two-chunks-per-window rejected (§4.4).
+1. **Sync model:** one canonical file; one `## [start – end]` block per **time-stamp window** (fixed, 30 s) containing *both* `### Visual` and `### Spoken` for the same window; chunker keeps blocks atomic → **one chunk per window (or sub-chunk)** (the "same timestamps in the same chunk" option). Two-chunks-per-window rejected (§4.4).
 2. **Audio protocol:** the app speaks **OpenAI `/v1/audio/transcriptions`** (uniform with the other three roles, C6). whisper.cpp itself cannot expose that (CLI-only; the official `whisper-server` uses a proprietary API), so the model system runs **Lemonade Server** (Docker), which bundles whisper.cpp and exposes that exact surface (§7.3). Swapping Lemonade for any other OpenAI-compatible ASR server is a Settings-only change.
 3. **PDF = vision path only** (per the requirement to stop splitting PDFs into text-only vs visuals-only); the text-layer extractor is **removed** — if the visual model is down, PDF ingestion fails with a clear Dutch error (Q2).
 4. **Lanes run sequentially** (audio first, then visual) inside one ingestion job — sync is enforced by the merge step, not by parallelism; partial failures are caught before anything is indexed.
@@ -366,7 +382,7 @@ The benchmark is **visual-only by design** (no audio transcription — that grou
 | Q1 | TXT/MD uploads: in scope? | ✅ **Yes** — in v2, text-to-text path |
 | Q2 | PDF when the vision model is down? | ✅ **Hard error** — PDFs must go through the visual model; if it is down, PDF ingestion is not allowed (clear Dutch message). No text-layer fallback in v2 |
 | Q3 | Whisper quant? | ✅ **f16** (`ggml-large-v3.bin`). Model-agnostic principle stands: the app never depends on which model serves which role |
-| Q4 | Frame sampling? | ✅ **Yes** — `fps=0.5` + pHash dedup as defaults (config-tunable, not a UI setting) |
+| Q4 | Frame sampling? | ✅ **No** — explicit scene-change detection (`VIDEO_SCENE_THRESHOLD`) + per-scene representative frame(s) at `FRAME_WIDTH` (1920 px, capped at the source) — config-tunable, not a UI setting |
 | Q5 | Video upload limit? | ✅ **5 GB** (`5120 MB`) — the 50+ minute KicMPi presentations (~2 GB each) must fit; config-tunable |
 | Q6 | Language dropdown? | ✅ **Yes — a per-upload dropdown** (`nl` default / `en` / `de` / `fr`) passed to the audio lane + header block; **no auto-detection in this version** (auto stays a future option) |
 | Q7 | Benchmark/test material in repo? | ✅ **No test assets in the repo** — benchmark + example video live at the project root, next to the video (like the example PDFs); the P0 fixture is generated on the app host via a one-liner |
@@ -429,5 +445,136 @@ summary cites `[bron, mm:ss]`. Branch `v2-full-pipeline` (local commits — push
 `Robotica_Technologie_12okt.mp4` (69 chunks); settings point at
 `192.168.69.20:8081/8082/8084/8083`; mock mode off; all 5 header dots green.
 
-**→ Next steps:** see `docs/V2_NEXT_STEPS.md` (known issues, the video-pipeline design gap,
-the 50+ minute presentation-video test plan, suggested task order).
+## 12.1 Execution log — video-pipeline restructure + 1920 px OCR fix (2026-11-24)
+
+**Owner's design model (docs/V2_NEXT_STEPS.md §3) implemented.** The video pipeline is
+restructured from "time-based sampling + pHash dedup" to the owner's model:
+
+- **Time-stamps first** — fixed windows of `VIDEO_WINDOW_S` (default **30 s**, matches the
+  audio lane — owner's call 2026-11-24) are defined before any content is processed; the
+  video is cut into those pieces.
+- **Explicit frame-change detection** — ffmpeg `select='gt(scene,T)'` + `showinfo`
+  (threshold `VIDEO_SCENE_THRESHOLD`, default **0.4** — config-tunable); every detected
+  cut starts a new scene; one representative frame per scene.
+- **Multiple visuals per time-stamp** — each window's `### Visual` section holds one bare
+  `[start – end]` range line + VLM description per scene whose range **overlaps** the window
+  (a window may contain multiple scenes/slides; a scene spanning a boundary appears in both
+  windows — no visual is lost).
+- **All audio present in each time-stamp** — every ASR line whose time range overlaps the
+  window appears in it (lines spanning a boundary appear in both windows); each line keeps
+  its own inline timestamp. (The audio pipeline got the same overlap rule.)
+- **Visual and audio synced per time-stamp** — both are emitted in the same block with the
+  same `[start – end]` window.
+- **Representative frame(s) per scene** — the frame at 50 % and 95 % of the scene are sampled;
+  if they differ strongly (motion / fade inside the scene — the fast fade into the credits
+  card is undetectable by the detector), both are described (one VLM call per frame);
+  otherwise only the midpoint frame is described. This keeps static slides at one call while
+  catching transient content (lower-thirds) and end-of-scene content (credits card).
+- **Chunker** — oversized blocks are split at *both* visual-entry and spoken-line boundaries
+  (each visual entry is an atomic unit, like a spoken line), re-headed with a real timestamp
+  range taken from the first/last unit it contains; the `### Visual` section is distributed
+  across sub-chunks instead of dumped into the first one. PDF path unchanged (regression-identical).
+
+**Config changes:** `FRAME_FPS`/`PHASH_THRESHOLD` removed (replaced by `VIDEO_WINDOW_S`,
+`VIDEO_SCENE_THRESHOLD`, `FRAME_WIDTH`); `imagehash` dependency removed.
+
+**Frame scale decision (owner's call, 2026-11-24):** `FRAME_WIDTH=1920` (full source resolution).
+The pipeline **never upscales beyond the source resolution** — the effective frame width is
+`min(source_width, FRAME_WIDTH)`, so a 1280 px source video is processed at 1280 px (upscaling
+a 1280 px source to 1920 px would only enlarge the image, adding no information). A 1920 px
+source (the example video) is processed at 1920 px.
+
+**Benchmark re-run (example video, 2026-11-24, 1920 px, 30 s windows, 58 scenes, 1 frame-drop):**
+
+- **Structure:** 5 `## [ts – ts]` windows (expected ~5–6 for 30 s windows on 145 s — by design).
+  58 visual entries (one per detected scene, 21 scenes with 2 frames); 32 chunks
+  (sub-chunks ≤ ~350 words, re-headed with real ranges). `duration: 00:02:25` ✓.
+- **Boundary spot-checks:** 7/8 cuts produce a visual-entry start within ±2 s
+  (00:04 ✓ 0 s · 00:18 ✓ 0 s · 00:36 ✓ 1 s · 00:58 ✓ 0 s · 01:14 ✓ 1 s · 01:20 ✓ 2 s ·
+  01:58 ✓ 1 s). The 8th (aerial→credits at 02:22) is missed by the scene detector (the
+  white-out fade is undetectable by ffmpeg — a known limitation); the credits card is still
+  captured via the 2-frame rule in the `[137.3 – 144.8]` scene.
+- **Speech windows:** all 5 windows have `### Spoken` (22/23/20/24/14 lines); the 16 s line
+  [00:00:00–00:00:16] appears in the first window; boundary-spanning lines appear in both
+  windows (e.g. the [00:01:00–00:01:03] line in both [00:00:30–00:01:00] and [00:01:00–00:01:30]).
+- **Key-content checklist (1920 px):** must-items M1 ✓ (Rutger + Programmamanager*), M2 ~
+  (Michel Weeda ✓; "Soram" mis-transcribed — stylized text, residual OCR error), M3 ✓
+  (Thomas Arendts + Hilti Nederland), M4 ✓ (Jean-Louis Weemaes + CEO en co-founder SkyeBase),
+  M5 ~ (event title screen now reads "XRL Demo-event / Robotica & Technologie / 12 oktober
+  13.00–17.00 / De Kaap, Vlissingen" — residual OCR errors on the blurry angled screen;
+  was completely wrong at 1280 px), M6 ~ (credits card now reads "Dit event is georganiseerd
+  door: / Impuls Zeeland / kiK|MPI / Kennis- en innovatiecentrum Maintenance Procesindustrie /
+  En mede mogelijk gemaakt door: / EDIH / KLIKOPMORGEN.nl / IRI / EU / OPZuid / Provincie
+  Zeeland" — the "Ki|MPI" logo is stylized and mis-read as "kiK|MPI"), M7 ✓ (all 6 sponsors),
+  M8 ✓ (KAAP signage). Should-items: S1 ✓ (www.skyebase.be), S2 ✓ (full slogan verbatim),
+  S3 ✓ (the pipeline transcribes the actual body text "BUILDING NETWORKS" — the benchmark's
+  "DRIVING INNOVATION" is a benchmark mis-transcription, same class as the S1 "skybase" typo),
+  S4 ✓, S5 ✓ (DJI), S6 ✓ (FOOD/WATER/ENERGY/LOCK all in the top-3 for the banner query —
+  WATER now retrieved, rank 2). Nice-to-haves: N1 ✓, N3 ✓ (Resultaat slide), N4 ✓ (Terra
+  Inspectioneering), N5 ✓ (WORLD CLASS MAINTENANCE + Fieldlab), N6 ✓ (IMAGINE), N7 ✗ (Interreg —
+  not found; minor).
+- **Ground-truth queries (§9.3):** all 13 answered; summaries grounded and cite
+  `[Robotica_Technologie_12okt.mp4, mm:ss]`. Q1 ✓ (De Kaap, Vlissingen, 01:53), Q2 ✓ (12 oktober,
+  01:53), Q3 ✓, Q4 ✓, Q5 ✓, Q6 ✓, Q7 ✓ (WATER now retrieved — the 01:53–01:57 chunk rank 2),
+  Q8 ✓ ("BUILDING NETWORKS" — the actual text), Q9 ✓, Q10 ✓, Q11 ✓, Q12 ✓ (Resultaat slide,
+  02:00), Q13 ✓. Q7's summary cites 02:07 (expected 01:46–01:54, ±); Q11 cites 01:16 (expected
+  01:20, ±).
+- **Known issue (unchanged):** frame_0069-class hangs — 1 scene failed with an honest
+  placeholder note (the [00:00:12–00:00:14] scene, wide-hall shot with banners) and ingestion
+  continued. The owner's VLM-log check is still pending (see docs/V2_NEXT_STEPS.md §4.1).
+
+**Visual-placement rule (2026-11-25, corrected):** the first implementation placed a scene's
+visual in the window containing its midpoint — a long scene (e.g. a 98 s presentation slide) left
+the other windows empty of visuals. The owner's model ("the content present in each piece") is
+implemented with the same overlap rule as the audio lane: a scene's visual appears in every
+window it overlaps. (The example-video benchmark in this section was re-run with the midpoint
+rule; the 50+ minute video was ingested with the overlap rule — see §12.2.)
+
+## 12.2 Execution log — 50+ minute video test (2026-11-25)
+
+**Test target:** `example-video/INNO-BREAK ism Equans - GACS.mp4` (outside the repo) —
+3307 s (~55 min), 2.05 GB, h264 1440×1080 @ 30 fps, AAC 48 kHz stereo. Upload via the UI
+(the app's own multipart API — the browser tool's file-upload cap is 5 MiB, so the 2.05 GB
+file could not be uploaded through the browser tab; the same endpoint the UI calls was used).
+
+**Blocker found and resolved (owner's call 2026-11-25):** the audio lane failed with
+HTTP 413 — the ASR endpoint (Lemonade Server) rejected the 105.8 MB single-shot WAV. The owner
+chose **split audio into windows**: the WAV is now split into 60 s windows and each window is
+transcribed separately (timestamps offset by the window start). Implemented in
+`media.split_wav_windows` + the orchestrator's `_transcribe_long_wav` (both the audio path and
+the video dual-pipeline path).
+
+**Result (stored, 145 chunks, 0 failed scenes):**
+
+- **Audio lane:** 56 windows (60 s) transcribed → 1429 spoken lines (1320 unique + boundary-spanning duplicates).
+  The UI showed `transcriptie… (N/56)` live.
+- **Visual lane:** ffmpeg scene detection (0.4) → 99 scenes (~30 s/scene) → 209 visual entries
+  (99 scenes + duplicates from long scenes spanning multiple windows) → **0 failed scenes**
+  (the intermittent VLM hang did not trigger). 0 `(beschrijving mislukt: …)` placeholders.
+- **Merge:** 111 time-stamp windows (30 s); **every window has `### Visual` and `### Spoken`**
+  (0 empty windows); a scene spanning a window boundary appears in both windows (the overlap
+  rule — the first implementation placed a scene's visual in the window containing its midpoint,
+  leaving other windows empty; the owner's model ("the content present in each piece") requires
+  the overlap rule — corrected 2026-11-25 and re-ingested).
+- **Chunking:** 145 chunks, median 297 words, max 398 (sub-chunks ≤ ~350 words, re-headed with
+  real timestamp ranges; oversized windows split at visual-entry + spoken-line boundaries).
+- **Retrieval (UI):** the Equans missie query returns chunks with time chips (`03:00–03:30`,
+  `02:42–03:00`, `02:42–04:21`, `03:30–04:00`) and the grounded summary cites the video; the
+  GACS query and the Arnold Boonman / Pieter Raes queries return grounded summaries.
+- **Cost:** the audio lane took ~45 min (56 windows × ~40 s) and the visual lane ~10 min
+  (99 scenes × ~5-10 s at 1920 px) — the expected "tens of minutes" scale; the pipeline is
+  visible-and-alive the whole time (live step list + `detail` line), not a crash.
+
+**Known observation (retrieval quality, not a pipeline defect):** the direct "Wie is Pieter Raes?"
+query ranks the later calendar-scene chunks above the video-call scene at the start — the
+BGE-M3 embedding ranks the later scene higher. The summary is grounded on the given chunks either
+way. Retrieval quality experiments (chunk size, top-k, reranking) remain the CRISP-DM work.
+
+**Frame_0069 investigation (2026-11-24):** reproduced the intermittent hang in a test run —
+frame_0069 fails 2 of 3 attempts (~365 s each) and succeeds on the 3rd (~132 s), vs ~6 s for
+neighboring frames (frame_0068/0070 ✓ in ~6-8 s). The VLM terminal logs on `192.168.69.20`
+are **not reachable from the app host** (SSH refused, port 22 closed) — the owner's log check
+remains outstanding.
+
+**→ Next steps:** see `docs/V2_NEXT_STEPS.md` (known issues, the 50+ minute presentation-video
+test plan, suggested task order).

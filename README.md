@@ -66,15 +66,16 @@ uploads volume as `{doc_id}.md` for inspection.
 ```
 upload mp4
   │
-  ├─ ffprobe (has_video? has_audio? duration)
+  ├─ ffprobe (has_video? has_audio? duration? width?)
   │
-  ├─ AUDIO LANE (if has_audio)              ├─ VISUAL LANE (if has_video)
-  │  ffmpeg -vn -ac 1 -ar 16000 → WAV 16k  │  ffmpeg -vf fps=0.5 → frames (1280px jpg)
-  │  POST {ASR}/v1/audio/transcriptions     │  pHash-dedup consecutive frames
-  │  → segments [{start,end,text}, …]       │  → unique frames (keep 1st frame of each run)
-  │                                          │  POST {VLM}/v1/chat/completions per frame
-  │                                          │  (base64 image, fixed prompt) → description
-  └────────────┬─────────────────────────────┘
+  ├─ AUDIO LANE (if has_audio)                    ├─ VISUAL LANE (if has_video)
+  │  ffmpeg -vn -ac 1 -ar 16000 → WAV 16k        │  ffmpeg select='gt(scene,T)' → cut times
+  │  split into 60 s windows                      │  build scenes [cut_i, cut_{i+1})
+  │  POST {ASR}/v1/audio/transcriptions per        │  per scene: sample 50 % + 95 % frames
+  │  window → segments (offset by window start)    │  (2 frames if they differ strongly)
+  │                                               │  POST {VLM}/v1/chat/completions per frame
+  │                                               │  (base64 image, fixed prompt) → description
+  └────────────┬──────────────────────────────────┘
                ▼
         MERGE (deterministic) → canonical Markdown (one file)
                ▼
@@ -82,20 +83,31 @@ upload mp4
 ```
 
 Both lanes run **sequentially inside the job** (audio first — its segments are needed for the
-merge); sync is enforced by the merge, not by parallelism. A window has `### Visual` (the VLM
-output for that frame) and `### Spoken` (the ASR lines whose midpoint falls inside the window,
-each line keeping its own inline timestamp). If a window has no speech, `### Spoken` is omitted.
-Frames are sampled at a fixed `fps` (default 0.5), so frame *N* maps to time `(N−1) × 2 s` —
-deterministic, no estimation. Dedup never shifts timestamps: a run of near-identical frames keeps
-the *first* frame's time as the block start.
+merge); sync is enforced by the merge, not by parallelism. **Time-stamps are defined first**:
+fixed windows of `VIDEO_WINDOW_S` (default 30 s, matches the audio lane) are defined before
+any content is processed — the video is cut into those pieces. Each window's `### Visual`
+section holds one bare `[start – end]` range line + VLM description per scene whose midpoint
+falls in the window (a window may contain multiple visuals). Each window's `### Spoken` section
+holds **every ASR line whose time range overlaps the window** (a line spanning a boundary
+appears in both windows — no speech is lost at window edges), each line keeping its own inline
+timestamp. If a window has no speech, `### Spoken` is omitted.
+
+Explicit frame-change detection (ffmpeg `select='gt(scene,T)'`, threshold `VIDEO_SCENE_THRESHOLD`,
+default 0.4) defines the scenes first — every (major) frame-change starts a new scene. A static
+slide produces one frame; a heterogeneous scene (motion, or a fade inside the scene — e.g. the
+white-out into the end credits) produces two frames (50 % + 95 %), both described, so transient
+content (lower-thirds) and end-of-scene content (credits card) are not lost. Frames are sent to
+the VLM at `min(source_width, FRAME_WIDTH)` (default 1920 px — never upscaled beyond the source).
+Long audio is split into 60 s windows before transcription (the ASR endpoint rejects very large
+single payloads — HTTP 413); segment timestamps are offset by the window start.
 
 | Source | Pipeline | Markdown contract |
 |---|---|---|
 | **PDF** | PyMuPDF renders each page (150 DPI) → VLM per page | `## Page N` sections (vision-only, Q2) |
 | **Image** | PIL open + orientation fix → VLM | one `## Page 1` section |
 | **Text** | header block + verbatim content | `## Page 1` if no canonical headers of its own |
-| **Audio** | FFmpeg → 16 kHz mono WAV → ASR | fixed 30 s `## [ts – ts]` windows, `### Spoken` only |
-| **Video** | FFmpeg → WAV + frames → ASR + VLM → merge | one `## [ts – ts]` block per unique frame, `### Visual` + `### Spoken` |
+| **Audio** | FFmpeg → 16 kHz mono WAV → 60 s windows → ASR per window | fixed 30 s `## [ts – ts]` windows, `### Spoken` only |
+| **Video** | FFmpeg → WAV + scenes → ASR + VLM → merge | fixed `VIDEO_WINDOW_S` (30 s) `## [ts – ts]` blocks, `### Visual` (multiple visuals) + `### Spoken` (all overlapping lines) |
 
 **Partial-failure policy (never half-index a document):**
 
@@ -111,8 +123,9 @@ the *first* frame's time as the block start.
 
 **Chunker v2:** time blocks `## [ts – ts]` are first-class boundaries (next to `## Page N`);
 media blocks are never merged across boundaries; a block ≤ 350 words is emitted as-is; oversized
-blocks split at `### Spoken` line boundaries (each sub-chunk re-headed with a real timestamp range;
-`### Visual` goes to the first sub-chunk). PDF blocks keep the v1 behaviour (regression-identical).
+blocks split at **visual-entry and `### Spoken` line boundaries** (each entry is an atomic unit;
+each sub-chunk re-headed with a real timestamp range taken from the first/last unit it contains).
+PDF blocks keep the v1 behaviour (regression-identical).
 Payload per chunk: `{chunk_id, doc_id, source, title, type, page?, start?, end?, chunk_index,
 language, chunk_markdown}` — `page` for pdf/image/text, `start`/`end` (int seconds) for video/audio.
 
@@ -188,7 +201,7 @@ the dashboard.
 **Documenten** — drag & drop (or click) any supported file. A **language dropdown** under the
 dropzone (`Nederlands (nl)` default / English / Deutsch / Français) is used for the audio lane
 and the canonical header (only for audio/video uploads). The table shows live pipeline progress
-with the current stage and a Dutch detail line (e.g. `frames: 34/72`, `transcriptie klaar (38
+with the current stage and a Dutch detail line (e.g. `scènes: 34/58`, `transcriptie klaar (38
 segmenten)`), chunk count, and status. The **filename is clickable** and opens the original
 file in a new tab (video/audio play, images display, PDFs render). Delete removes the files,
 the work dir and all its vectors.

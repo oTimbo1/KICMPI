@@ -48,10 +48,17 @@ class EnvDefaults(BaseSettings):
     embed_mock: bool = False
 
     # ── v2 media pipeline ────────────────────────────────────────────────
-    # Frame sampling for the visual lane (frames per second; dedup follows)
-    frame_fps: float = 0.5
-    # pHash Hamming distance ≤ this ⇒ same run (first frame of the run kept)
-    phash_threshold: int = 8
+    # Video time-stamps: fixed windows (seconds) defined first — the video is
+    # cut into those pieces before any content is processed (design model).
+    video_window_s: int = 30
+    # Explicit scene-change detection threshold (ffmpeg select/scene) —
+    # scenes with a change score above this are cut; one representative frame
+    # per scene is sent to the VLM.
+    video_scene_threshold: float = 0.4
+    # Frame width (px) for the per-scene representative frame sent to the VLM.
+    # The pipeline never upscales beyond the source resolution (see the
+    # orchestrator) — the effective width is min(source_width, frame_width).
+    frame_width: int = 1920
     # PDF page render DPI (PyMuPDF)
     pdf_render_dpi: int = 150
     # Fallback ASR language (per-upload dropdown overrides it, §6)

@@ -7,4 +7,3 @@ python-multipart>=0.0.9
 pydantic-settings>=2.4,<3.0
 # v2 media pipeline
 pillow>=10.0,<13.0
-imagehash>=4.3,<5.0

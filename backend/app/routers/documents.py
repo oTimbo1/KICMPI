@@ -36,10 +36,11 @@ from ..config import (
 from ..pipeline.chunking import chunk_markdown
 from ..pipeline.embedding import embed
 from ..pipeline.media import (
+    build_scenes,
     extract_audio_16k,
-    extract_frames,
-    dedup_frames,
+    pick_scene_frames,
     probe,
+    split_wav_windows,
 )
 from ..pipeline.merge import build_audio_markdown, build_video_markdown
 from ..pipeline.pdf import extract_markdown
@@ -299,6 +300,27 @@ def _segment_dicts(segments: list) -> list[dict]:
     return [{"start_s": s.start_s, "end_s": s.end_s, "text": s.text} for s in segments]
 
 
+def _transcribe_long_wav(wav: Path, language: str, work_dir: Path,
+                          doc_id: str, p_from: int, p_to: int, stage: str = "transcribing") -> list[dict]:
+    """Transcribe a long WAV in fixed 60 s windows (the ASR endpoint rejects
+    very large single payloads — HTTP 413). Segment timestamps are offset by
+    the window start. A single window failing = the endpoint is down — the
+    ingestion fails honestly (§5.5)."""
+    windows = split_wav_windows(wav, work_dir / "audio_windows", 60)
+    segments: list[dict] = []
+    for i, w in enumerate(windows):
+        pct = p_from + int(i / max(len(windows), 1) * (p_to - p_from))
+        state.update(doc_id, status=stage, stage=stage, progress=pct,
+                     detail=f"transcriptie… ({i + 1}/{len(windows)})")
+        segs = _segment_dicts(transcribe(w["path"], language))
+        for s in segs:
+            s["start_s"] += w["start_s"]
+            s["end_s"] += w["start_s"]
+        segments.extend(segs)
+    segments.sort(key=lambda s: s["start_s"])
+    return segments
+
+
 def _duration_s(src: Path) -> float:
     try:
         return float(probe(src)["duration_s"])
@@ -322,27 +344,63 @@ def _embedding_end(doc_type: str) -> int:
     return 95 if doc_type == "video" else 90
 
 
-def _describe_frames(uniq: list[dict], doc_id: str, p_from: int, p_to: int) -> list[dict]:
-    """Visual-lane VLM calls with live detail ("frames: x/y") and a per-frame
-    failure note (a stuck frame must not kill the ingestion). If EVERY frame
-    fails, the vision endpoint is down — the ingestion must fail (§5.5)."""
-    total = len(uniq)
-    frames: list[dict] = []
+def _describe_scenes(scenes: list[dict], src: Path, work_dir: Path, doc_id: str,
+                     p_from: int, p_to: int, src_width: int | None = None) -> list[dict]:
+    """Visual-lane VLM calls with live detail ("scènes: x/y") and a per-scene
+    failure note (a stuck scene must not kill the ingestion). If EVERY frame
+    fails, the vision endpoint is down — the ingestion must fail (§5.5).
+
+    Each scene is represented by one (static scene) or two (heterogeneous
+    scene) frames — sampled at 50 % and 95 % of the scene; the returned list
+    contains one visual entry per scene, each carrying the scene's own range
+    and the description of its frame(s). One VLM call per frame.
+    """
+    total = len(scenes)
+    # never upscale beyond the source resolution — the effective frame width
+    # is min(source_width, frame_width) (plan-level frame-scale decision)
+    width = min(int(env.frame_width), int(src_width)) if src_width else int(env.frame_width)
+    out: list[dict] = []
     failed = 0
-    for i, fr in enumerate(uniq):
+    total_frames = 0
+    for i, sc in enumerate(scenes):
         try:
-            description = describe_image(fr["path"].read_bytes(), "image/jpeg", FRAME_PROMPT)
+            frame_paths = pick_scene_frames(
+                src, sc["start_s"], sc["end_s"], work_dir / "scenes", i, width
+            )
         except Exception as e:
+            # frame extraction failed — keep an honest placeholder and continue
             failed += 1
-            description = f"(beschrijving mislukt: {e})"
-        frames.append({"t_s": fr["t_s"], "description": description})
+            out.append({
+                "start_s": sc["start_s"],
+                "end_s": sc["end_s"],
+                "description": f"(beschrijving mislukt: {e})",
+            })
+            pct = p_from + int((i + 1) / max(total, 1) * (p_to - p_from))
+            state.update(doc_id, status="describing", stage="describing", progress=pct, detail=f"scènes: {i + 1}/{total}")
+            continue
+        total_frames += len(frame_paths)
+        descriptions: list[str] = []
+        for _, frame_path in frame_paths:
+            try:
+                description = describe_image(frame_path.read_bytes(), "image/jpeg", FRAME_PROMPT)
+            except Exception as e:
+                failed += 1
+                description = f"(beschrijving mislukt: {e})"
+            descriptions.append(description)
+        out.append({
+            "start_s": sc["start_s"],
+            "end_s": sc["end_s"],
+            "description": "\n\n".join(d for d in descriptions if d.strip()),
+        })
         pct = p_from + int((i + 1) / max(total, 1) * (p_to - p_from))
-        state.update(doc_id, status="describing", stage="describing", progress=pct, detail=f"frames: {i + 1}/{total}")
-    if failed == total:
+        state.update(doc_id, status="describing", stage="describing", progress=pct, detail=f"scènes: {i + 1}/{total}")
+    if total_frames == 0:
+        raise RuntimeError("Het beeldspoor kon niet worden verwerkt — controleer het videobestand.")
+    if failed == total_frames:
         raise RuntimeError(
             "Het visie-model is niet bereikbaar — controleer het adres in Instellingen."
         )
-    return frames
+    return out
 
 
 def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) -> None:
@@ -381,7 +439,7 @@ def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) 
             work_dir.mkdir(parents=True, exist_ok=True)
             wav = extract_audio_16k(src, work_dir / "audio.wav")
             state.update(doc_id, status="transcribing", stage="transcribing", progress=15, detail="transcriptie…")
-            segments = _segment_dicts(transcribe(wav, language))
+            segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 15, 40)
             state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
             meta = {"title": title, "source": filename, "duration_s": _duration_s(src), "language": language}
             markdown = build_audio_markdown(meta, segments)
@@ -394,29 +452,27 @@ def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) 
                 # audio-only "video" → the audio pipeline (§5.5)
                 wav = extract_audio_16k(src, work_dir / "audio.wav")
                 state.update(doc_id, status="transcribing", stage="transcribing", progress=15, detail="transcriptie…")
-                segments = _segment_dicts(transcribe(wav, language))
+                segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 15, 40)
                 state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
                 markdown = build_audio_markdown(meta, segments)
                 note = "geen beeldspoor gevonden — verwerkt als audio"
             elif not info["has_audio"]:
                 # visual-only video (§5.5)
-                frames = extract_frames(src, work_dir / "frames", float(env.frame_fps))
-                uniq = dedup_frames(frames, int(env.phash_threshold))
-                state.update(doc_id, status="describing", stage="describing", progress=20, detail=f"frames: 0/{len(uniq)}")
-                frames_desc = _describe_frames(uniq, doc_id, 20, 70)
-                markdown = build_video_markdown(meta, frames_desc, [])
+                scenes = build_scenes(src, float(env.video_scene_threshold), duration_s)
+                state.update(doc_id, status="describing", stage="describing", progress=20, detail=f"scènes: 0/{len(scenes)}")
+                scenes_desc = _describe_scenes(scenes, src, work_dir, doc_id, 20, 70, info.get("width"))
+                markdown = build_video_markdown(meta, scenes_desc, [], int(env.video_window_s))
                 note = "geen audiotrack gevonden"
             else:
                 # dual pipeline: audio first (its segments are needed for the merge)
                 wav = extract_audio_16k(src, work_dir / "audio.wav")
-                frames = extract_frames(src, work_dir / "frames", float(env.frame_fps))
-                uniq = dedup_frames(frames, int(env.phash_threshold))
+                scenes = build_scenes(src, float(env.video_scene_threshold), duration_s)
                 state.update(doc_id, status="transcribing", stage="transcribing", progress=20, detail="transcriptie…")
-                segments = _segment_dicts(transcribe(wav, language))
+                segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 20, 40)
                 state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
-                state.update(doc_id, status="describing", stage="describing", progress=40, detail=f"frames: 0/{len(uniq)}")
-                frames_desc = _describe_frames(uniq, doc_id, 40, 70)
-                markdown = build_video_markdown(meta, frames_desc, segments)
+                state.update(doc_id, status="describing", stage="describing", progress=40, detail=f"scènes: 0/{len(scenes)}")
+                scenes_desc = _describe_scenes(scenes, src, work_dir, doc_id, 40, 70, info.get("width"))
+                markdown = build_video_markdown(meta, scenes_desc, segments, int(env.video_window_s))
         else:
             raise RuntimeError(f"Onbekend type: {doc_type}")
 
