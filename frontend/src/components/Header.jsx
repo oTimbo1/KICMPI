@@ -39,6 +39,8 @@ function StatusDots({ status }) {
   const items = [
     { label: 'Embeddings', ok: status.embedding?.ok },
     { label: 'Samenvatting', ok: status.summary?.ok },
+    { label: 'Visie', ok: status.vlm?.ok },
+    { label: 'Audio', ok: status.asr?.ok },
     {
       label: 'Qdrant',
       ok: status.qdrant?.ok,

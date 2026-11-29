@@ -40,7 +40,10 @@ def search(body: SearchRequest):
             doc_id=str(p.payload.get("doc_id", "")),
             source=str(p.payload.get("source", "")),
             title=str(p.payload.get("title", "")),
-            page=int(p.payload.get("page", 0)),
+            type=str(p.payload.get("type", "pdf")),
+            page=(int(p.payload["page"]) if p.payload.get("page") is not None else None),
+            start=(int(p.payload["start"]) if p.payload.get("start") is not None else None),
+            end=(int(p.payload["end"]) if p.payload.get("end") is not None else None),
             score=round(float(p.score), 4),
             text=str(p.payload.get("chunk_markdown", "")),
         )

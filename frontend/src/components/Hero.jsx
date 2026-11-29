@@ -8,8 +8,9 @@ export default function Hero() {
         </span>
         <h1 className="text-3xl font-bold text-white sm:text-4xl">KicMPi Kennisassistent</h1>
         <p className="mt-2 max-w-2xl text-white/80">
-          Upload een PDF, volg de RAG-pijplijn live (lezen → chunken → embedden → opgeslagen) en
-          stel vragen aan de opgeslagen kennis — met AI-samenvatting en bronvermelding.
+          Upload een PDF, video, audio, afbeelding of tekst — volg de RAG-pijplijn live (media-voorbereiding →
+          transcriptie → visie → merge → chunken → embedden → opgeslagen) en stel vragen aan de
+          opgeslagen kennis — met AI-samenvatting en bronvermelding.
         </p>
       </div>
     </section>

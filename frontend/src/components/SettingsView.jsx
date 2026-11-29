@@ -1,32 +1,27 @@
 import { useEffect, useState } from 'react'
 import { getSettings, probeUrl, saveSettings } from '../api/client.js'
 
-// Four endpoint groups — the last two are stored now but reserved for the
-// full pipeline (PLAN §6 View 3: "wordt in de volgende sprint gebruikt").
+// Four endpoint groups — all active in v2 (PLAN §6 View 3).
 const GROUPS = [
   {
     key: 'embedding',
     title: 'Embedding model',
     hint: 'Zet tekst-chunks en zoekopdrachten om in vectoren (BGE-M3).',
-    reserved: false,
   },
   {
     key: 'summary',
     title: 'Samenvatting model',
     hint: 'Genereert de AI-samenvatting met bronvermelding (Qwen3-8B).',
-    reserved: false,
   },
   {
     key: 'vlm',
-    title: 'Visie-model (PDF/video → tekst)',
-    hint: 'Wordt in de volgende sprint gebruikt (volledige pijplijn).',
-    reserved: true,
+    title: 'Visie-model (PDF/video/afbeelding → tekst)',
+    hint: 'Converteert PDF-pagina’s, video-frames en afbeeldingen naar tekst.',
   },
   {
     key: 'asr',
     title: 'Audio-model (video/audio → tekst)',
-    hint: 'Wordt in de volgende sprint gebruikt (volledige pijplijn).',
-    reserved: true,
+    hint: 'Transcribeert audio (video-audio en audio-bestanden) naar getimestampte tekst.',
   },
 ]
 
@@ -178,27 +173,23 @@ function EndpointCard({ group, form, setField, probing, probe, onTest }) {
   const modelKey = `${group.key}_model`
   return (
     <div
-      className={`rounded-lg border p-4 ${
-        group.reserved ? 'border-kicmpi-line bg-kicmpi-stripeA' : 'border-kicmpi-line bg-white'
-      }`}
+      className="rounded-lg border border-kicmpi-line bg-white p-4"
     >
-      <h3 className={`font-bold ${group.reserved ? 'text-kicmpi-slate' : 'text-kicmpi-blue'}`}>
-        {group.title}
-      </h3>
+      <h3 className="font-bold text-kicmpi-blue">{group.title}</h3>
       <p className="mb-3 mt-0.5 text-xs text-kicmpi-muted">{group.hint}</p>
 
       <label className="mb-1 block text-xs font-semibold text-kicmpi-slate">URL (IP:port)</label>
       <input
         className="input-pill mb-3 font-mono text-sm"
         value={form[urlKey] || ''}
-        placeholder="http://192.168.69.20:8081"
+        placeholder={`http://192.168.69.20:${group.key === 'embedding' ? '8081' : group.key === 'summary' ? '8082' : group.key === 'vlm' ? '8084' : '8083'}`}
         onChange={(e) => setField(urlKey, e.target.value)}
       />
       <label className="mb-1 block text-xs font-semibold text-kicmpi-slate">Modelnaam</label>
       <input
         className="input-pill mb-3 text-sm"
         value={form[modelKey] || ''}
-        placeholder={group.key === 'embedding' ? 'bge-m3' : group.key === 'summary' ? 'qwen3-8b' : '…'}
+        placeholder={group.key === 'embedding' ? 'bge-m3' : group.key === 'summary' ? 'qwen3-8b' : group.key === 'vlm' ? 'qwen3-vl-8b' : 'Whisper-Large-v3'}
         onChange={(e) => setField(modelKey, e.target.value)}
       />
 

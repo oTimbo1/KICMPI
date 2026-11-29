@@ -1,37 +1,78 @@
 """Documents: upload, list, get, delete, original-file download + background
-ingestion (PLAN §5.4).
+ingestion (PLAN v2 §5.4).
 
-Pipeline per upload, run in a background thread (single-worker app):
-    validate → parsing (PDF → canonical Markdown) → chunking
-             → embedding (BGE-M3 or mock) → stored (Qdrant upsert)
+Upload pipeline per type (v2):
+    validate (extension + magic bytes + ffprobe for media) → save to volume
+    → manifest entry (type + language) → background ingestion (P2+ converters)
 
-Stage/progress/error are written to the manifest after each step so the UI
-can poll at 1–2 s. The extracted Markdown is kept on the uploads volume
-(``{doc_id}.md``) for inspection/validation, and the original PDF
-(``{doc_id}.pdf``) is served back through ``GET /{doc_id}/file`` so the UI
-can open it (e.g. a retrieved chunk's source file → original document).
+Per-type upload limits (v2 §4.6): PDF 100 MB · image 100 MB · audio 512 MB ·
+video 5120 MB · text 25 MB. Oversize → 413, unknown/invalid type → 415, both
+with Dutch messages.
+
+The original file is kept on the uploads volume as ``{doc_id}{ext}`` and served
+back through ``GET /{doc_id}/file`` (inline — the browser plays video/audio,
+shows images, renders PDFs).
 """
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 import threading
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+import shutil
 from .. import state, store
-from ..config import env
+from ..config import (
+    TYPE_EXTENSIONS,
+    allowed_language,
+    env,
+    upload_limit_mb,
+)
 from ..pipeline.chunking import chunk_markdown
 from ..pipeline.embedding import embed
-from ..pipeline.pdf import NoTextLayerError, extract_markdown
+from ..pipeline.media import (
+    build_scenes,
+    extract_audio_16k,
+    pick_scene_frames,
+    probe,
+    split_wav_windows,
+)
+from ..pipeline.merge import build_audio_markdown, build_video_markdown
+from ..pipeline.pdf import extract_markdown
+from ..pipeline.image import build_image_markdown
+from ..pipeline.text import build_text_markdown
+from ..pipeline.asr import transcribe
+from ..pipeline.vlm import describe_image
+from ..pipeline.prompts import FRAME_PROMPT
 from ..schemas import DocumentOut, UploadOut
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-PDF_MAGIC = b"%PDF-"
-CHUNK = 1024 * 1024  # read uploads in 1 MB pieces so the limit is enforced early
+CHUNK = 1024 * 1024  # read uploads in 1 MB pieces (enforce the limit early)
+
+#: extension → (doc_type, human-readable Dutch type name)
+_EXT_TYPE: dict[str, tuple[str, str]] = {}
+for _t, _exts in TYPE_EXTENSIONS.items():
+    for _e in _exts:
+        _EXT_TYPE[_e] = (_t, {"pdf": "PDF", "video": "video", "image": "afbeelding",
+                             "audio": "audio", "text": "tekst"}[_t])
+
+_MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".webp": "image/webp", ".bmp": "image/bmp", ".gif": "image/gif",
+    ".tiff": "image/tiff", ".tif": "image/tiff",
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska", ".webm": "video/webm", ".avi": "video/x-msvideo",
+    ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg", ".flac": "audio/flac",
+    ".txt": "text/plain", ".md": "text/markdown",
+}
 
 
 def _uploads_dir() -> Path:
@@ -40,31 +81,148 @@ def _uploads_dir() -> Path:
     return d
 
 
+def _ext_of(filename: str) -> str:
+    return Path(filename).suffix.lower()
+
+
+def _magic_ok(ext: str, header: bytes) -> bool:
+    """First-pass magic-byte sanity check for the given extension."""
+    if ext == ".pdf":
+        return header.startswith(b"%PDF-")
+    if ext in (".png",):
+        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in (".jpg", ".jpeg"):
+        return header.startswith(b"\xff\xd8\xff")
+    if ext == ".gif":
+        return header.startswith((b"GIF87a", b"GIF89a"))
+    if ext == ".bmp":
+        return header.startswith(b"BM")
+    if ext in (".tiff", ".tif"):
+        return header.startswith((b"II*\x00", b"MM\x00*"))
+    if ext == ".webp":
+        return len(header) >= 12 and header.startswith(b"RIFF") and header[8:12] == b"WEBP"
+    if ext == ".wav":
+        return len(header) >= 12 and header.startswith(b"RIFF") and header[8:12] == b"WAVE"
+    if ext == ".flac":
+        return header.startswith(b"fLaC")
+    if ext == ".ogg":
+        return header.startswith(b"OggS")
+    if ext == ".mp3":
+        return header.startswith(b"ID3") or (len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0)
+    if ext == ".avi":
+        return len(header) >= 12 and header.startswith(b"RIFF") and header[8:12] == b"AVI "
+    if ext in (".mkv", ".webm"):
+        return header.startswith(b"\x1a\x45\xdf\xa3")
+    if ext in (".mp4", ".mov", ".m4v", ".m4a"):
+        return len(header) >= 12 and header[4:8] == b"ftyp"
+    # text files: no magic bytes (decoded instead, see _text_ok)
+    return True
+
+
+def _ffprobe_ok(path: Path) -> bool:
+    """ffprobe must succeed and report at least one stream — the authoritative
+    check for media files (extension + magic bytes are only a first pass)."""
+    try:
+        out = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-print_format", "json",
+                "-show_format", "-show_streams", str(path),
+            ],
+            capture_output=True, text=True, timeout=120,
+        )
+        if out.returncode != 0:
+            return False
+        info = json.loads(out.stdout)
+        return bool(info.get("streams"))
+    except Exception:
+        return False
+
+
+def _text_ok(path: Path) -> bool:
+    """Text files must decode (UTF-8 preferred, latin-1 fallback)."""
+    try:
+        raw = path.read_bytes()
+        try:
+            raw.decode("utf-8")
+            return True
+        except UnicodeDecodeError:
+            raw.decode("latin-1")
+            return True
+    except Exception:
+        return False
+
+
 @router.post("", response_model=UploadOut)
-async def upload_document(file: UploadFile = File(...)):
-    filename = Path(file.filename or "onbekend.pdf").name
-    max_bytes = int(env.upload_max_mb) * 1024 * 1024
+async def upload_document(
+    file: UploadFile = File(...),
+    language: str = Form(env.asr_lang),
+):
+    filename = Path(file.filename or "onbekend").name
+    ext = _ext_of(filename)
 
-    parts: list[bytes] = []
-    size = 0
-    while part := await file.read(CHUNK):
-        parts.append(part)
-        size += len(part)
-        if size > max_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Bestand is te groot (maximaal {env.upload_max_mb} MB).",
-            )
-    data = b"".join(parts)
+    # 1. extension allow-list (unknown type → 415)
+    if ext not in _EXT_TYPE:
+        raise HTTPException(
+            status_code=415,
+            detail="Onbekend bestandstype — toegestaan: PDF, video (mp4/mov/mkv/webm/m4v/avi), "
+            "audio (wav/mp3/m4a/ogg/flac), afbeelding (png/jpg/jpeg/webp/bmp/gif/tiff) en tekst (txt/md).",
+        )
+    doc_type, type_name = _EXT_TYPE[ext]
 
-    if not data.startswith(PDF_MAGIC):
-        raise HTTPException(status_code=415, detail="Dit is geen geldig PDF-bestand.")
+    # 2. language (per-upload; audio lane + canonical header)
+    lang = allowed_language(language)
+    if lang is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Ongeldige taal — kies nl, en, de of fr.",
+        )
 
+    # 3. stream to the volume with the per-type limit enforced (oversize → 413)
+    d = _uploads_dir()
     doc_id = uuid.uuid4().hex
-    (_uploads_dir() / f"{doc_id}.pdf").write_bytes(data)
+    target = d / f"{doc_id}{ext}"
+    max_bytes = upload_limit_mb(doc_type) * 1024 * 1024
+    size = 0
+    try:
+        with open(target, "wb") as out:
+            while part := await file.read(CHUNK):
+                size += len(part)
+                if size > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Bestand is te groot (maximaal {upload_limit_mb(doc_type)} MB voor {type_name}-bestanden).",
+                    )
+                out.write(part)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
 
-    state.create(doc_id, filename)
-    threading.Thread(target=_ingest, args=(doc_id, filename), daemon=True).start()
+    if size == 0:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=415, detail="Het bestand is leeg.")
+
+    # 4. content validation (magic bytes first, ffprobe for media, decode for text)
+    with open(target, "rb") as f:
+        header = f.read(64)
+    if not _magic_ok(ext, header):
+        target.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=415,
+            detail=f"Dit is geen geldig {type_name}-bestand (bestandskop past niet bij .{ext[1:]}).",
+        )
+    if doc_type in ("video", "audio") and not _ffprobe_ok(target):
+        target.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=415,
+            detail=f"Dit is geen geldig {type_name}-bestand (ffprobe kon het niet lezen).",
+        )
+    if doc_type == "text" and not _text_ok(target):
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=415, detail="Dit is geen leesbaar tekstbestand.")
+
+    # 5. manifest entry + background ingestion
+    state.create(doc_id, filename, doc_type=doc_type, language=lang, ext=ext)
+    threading.Thread(target=_ingest, args=(doc_id, filename, doc_type, lang, ext), daemon=True).start()
     return UploadOut(doc_id=doc_id, filename=filename, status="uploaded")
 
 
@@ -83,24 +241,24 @@ def get_document(doc_id: str):
 
 @router.get("/{doc_id}/file")
 def get_document_file(doc_id: str):
-    """Serve the original uploaded PDF.
+    """Serve the original uploaded file (any v2 type), inline.
 
-    ``Content-Disposition: inline`` so the browser's own PDF viewer shows it
-    (open in a new tab from the UI). The original file is kept on the
-    uploads volume per document (PLAN v1.1: retrieved chunks link back to
-    their source file).
+    ``Content-Disposition: inline`` so the browser's own viewer shows it
+    (open in a new tab from the UI): video/audio play, images display,
+    PDFs render, text displays.
     """
     if not re.fullmatch(r"[0-9a-f]{32}", doc_id):
         raise HTTPException(status_code=400, detail="Ongeldig document-id.")
     entry = state.get(doc_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Document niet gevonden.")
-    p = _uploads_dir() / f"{doc_id}.pdf"
+    ext = entry.get("ext", ".pdf")
+    p = _uploads_dir() / f"{doc_id}{ext}"
     if not p.exists():
         raise HTTPException(status_code=410, detail="Het originele bestand is niet (meer) beschikbaar.")
     return FileResponse(
         p,
-        media_type="application/pdf",
+        media_type=_MEDIA_TYPES.get(ext, "application/octet-stream"),
         filename=entry["filename"],
         content_disposition_type="inline",
     )
@@ -118,10 +276,14 @@ def delete_document(doc_id: str):
             status_code=500, detail=f"Vectors konden niet worden verwijderd: {e}"
         ) from e
     d = _uploads_dir()
-    for suffix in (".pdf", ".md"):
-        p = d / f"{doc_id}{suffix}"
+    ext = entry.get("ext", ".pdf")
+    for p in (d / f"{doc_id}{ext}", d / f"{doc_id}.md"):
         if p.exists():
             p.unlink()
+    # remove the per-doc work dir (extracted WAV / frames) if present
+    work = d / f"{doc_id}_work"
+    if work.exists():
+        shutil.rmtree(work, ignore_errors=True)
     state.remove(doc_id)
     return {"ok": True, "doc_id": doc_id}
 
@@ -129,44 +291,225 @@ def delete_document(doc_id: str):
 # ── background ingestion ──────────────────────────────────────────────────────
 
 
-def _ingest(doc_id: str, filename: str) -> None:
+def _work_dir(doc_id: str) -> Path:
+    return _uploads_dir() / f"{doc_id}_work"
+
+
+def _segment_dicts(segments: list) -> list[dict]:
+    """Convert ASR Segment objects to plain dicts for the merge step."""
+    return [{"start_s": s.start_s, "end_s": s.end_s, "text": s.text} for s in segments]
+
+
+def _transcribe_long_wav(wav: Path, language: str, work_dir: Path,
+                          doc_id: str, p_from: int, p_to: int, stage: str = "transcribing") -> list[dict]:
+    """Transcribe a long WAV in fixed 60 s windows (the ASR endpoint rejects
+    very large single payloads — HTTP 413). Segment timestamps are offset by
+    the window start. A single window failing = the endpoint is down — the
+    ingestion fails honestly (§5.5)."""
+    windows = split_wav_windows(wav, work_dir / "audio_windows", 60)
+    segments: list[dict] = []
+    for i, w in enumerate(windows):
+        pct = p_from + int(i / max(len(windows), 1) * (p_to - p_from))
+        state.update(doc_id, status=stage, stage=stage, progress=pct,
+                     detail=f"transcriptie… ({i + 1}/{len(windows)})")
+        segs = _segment_dicts(transcribe(w["path"], language))
+        for s in segs:
+            s["start_s"] += w["start_s"]
+            s["end_s"] += w["start_s"]
+        segments.extend(segs)
+    segments.sort(key=lambda s: s["start_s"])
+    return segments
+
+
+def _duration_s(src: Path) -> float:
+    try:
+        return float(probe(src)["duration_s"])
+    except Exception:
+        return 0.0
+
+
+def _chunking_start(doc_type: str) -> int:
+    return 75 if doc_type == "video" else (40 if doc_type == "audio" else 30)
+
+
+def _chunking_end(doc_type: str) -> int:
+    return 80 if doc_type == "video" else (45 if doc_type == "audio" else 35)
+
+
+def _embedding_start(doc_type: str) -> int:
+    return 80 if doc_type == "video" else (45 if doc_type == "audio" else 35)
+
+
+def _embedding_end(doc_type: str) -> int:
+    return 95 if doc_type == "video" else 90
+
+
+def _describe_scenes(scenes: list[dict], src: Path, work_dir: Path, doc_id: str,
+                     p_from: int, p_to: int, src_width: int | None = None) -> list[dict]:
+    """Visual-lane VLM calls with live detail ("scènes: x/y") and a per-scene
+    failure note (a stuck scene must not kill the ingestion). If EVERY frame
+    fails, the vision endpoint is down — the ingestion must fail (§5.5).
+
+    Each scene is represented by one (static scene) or two (heterogeneous
+    scene) frames — sampled at 50 % and 95 % of the scene; the returned list
+    contains one visual entry per scene, each carrying the scene's own range
+    and the description of its frame(s). One VLM call per frame.
+    """
+    total = len(scenes)
+    # never upscale beyond the source resolution — the effective frame width
+    # is min(source_width, frame_width) (plan-level frame-scale decision)
+    width = min(int(env.frame_width), int(src_width)) if src_width else int(env.frame_width)
+    out: list[dict] = []
+    failed = 0
+    total_frames = 0
+    for i, sc in enumerate(scenes):
+        try:
+            frame_paths = pick_scene_frames(
+                src, sc["start_s"], sc["end_s"], work_dir / "scenes", i, width
+            )
+        except Exception as e:
+            # frame extraction failed — keep an honest placeholder and continue
+            failed += 1
+            out.append({
+                "start_s": sc["start_s"],
+                "end_s": sc["end_s"],
+                "description": f"(beschrijving mislukt: {e})",
+            })
+            pct = p_from + int((i + 1) / max(total, 1) * (p_to - p_from))
+            state.update(doc_id, status="describing", stage="describing", progress=pct, detail=f"scènes: {i + 1}/{total}")
+            continue
+        total_frames += len(frame_paths)
+        descriptions: list[str] = []
+        for _, frame_path in frame_paths:
+            try:
+                description = describe_image(frame_path.read_bytes(), "image/jpeg", FRAME_PROMPT)
+            except Exception as e:
+                failed += 1
+                description = f"(beschrijving mislukt: {e})"
+            descriptions.append(description)
+        out.append({
+            "start_s": sc["start_s"],
+            "end_s": sc["end_s"],
+            "description": "\n\n".join(d for d in descriptions if d.strip()),
+        })
+        pct = p_from + int((i + 1) / max(total, 1) * (p_to - p_from))
+        state.update(doc_id, status="describing", stage="describing", progress=pct, detail=f"scènes: {i + 1}/{total}")
+    if total_frames == 0:
+        raise RuntimeError("Het beeldspoor kon niet worden verwerkt — controleer het videobestand.")
+    if failed == total_frames:
+        raise RuntimeError(
+            "Het visie-model is niet bereikbaar — controleer het adres in Instellingen."
+        )
+    return out
+
+
+def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) -> None:
+    """Background ingestion (v2, §5.4): parsing → transcribing/describing →
+    merging → chunking → embedding → stored. Stage/progress/detail are written
+    to the manifest after each step so the UI can poll at 1–2 s. Partial
+    failures are caught before anything is indexed (§5.5: never half-index).
+    The per-doc work dir is kept on error (debuggability), removed on success."""
     d = _uploads_dir()
-    pdf_path = d / f"{doc_id}.pdf"
+    src = d / f"{doc_id}{ext}"
     md_path = d / f"{doc_id}.md"
+    work_dir = _work_dir(doc_id)
     title = Path(filename).stem
+    note: str | None = None
 
     try:
-        # 1. parsing — PDF → canonical Markdown (stored for inspection)
-        state.update(doc_id, status="parsing", stage="parsing", progress=5)
-        markdown = extract_markdown(pdf_path, source_name=filename, title=title)
-        md_path.write_text(markdown, encoding="utf-8")
-        state.update(doc_id, progress=20)
+        if not src.exists():
+            raise RuntimeError("Het geüploade bestand is niet meer beschikbaar.")
 
-        # 2. chunking — structure-aware, 256–512 tokens, ~15 % overlap
-        state.update(doc_id, status="chunking", stage="chunking", progress=30)
+        # ── parsing / converter (type-specific stages) ──
+        state.update(doc_id, status="parsing", stage="parsing", progress=5, detail=None)
+        if doc_type == "pdf":
+            def _on_page(i: int, n: int) -> None:
+                state.update(doc_id, progress=5 + int(i / max(n, 1) * 25), detail=f"pagina {i}/{n}")
+
+            markdown = extract_markdown(src, source_name=filename, title=title, language=language, on_page=_on_page)
+            state.update(doc_id, progress=30, detail="markdown klaar")
+        elif doc_type == "image":
+            markdown = build_image_markdown(src, source_name=filename, title=title, language=language)
+            state.update(doc_id, progress=30)
+        elif doc_type == "text":
+            markdown = build_text_markdown(src, source_name=filename, title=title, language=language)
+            state.update(doc_id, progress=30)
+        # (pdf/image/text: parsing 5–30)
+        elif doc_type == "audio":
+            work_dir.mkdir(parents=True, exist_ok=True)
+            wav = extract_audio_16k(src, work_dir / "audio.wav")
+            state.update(doc_id, status="transcribing", stage="transcribing", progress=15, detail="transcriptie…")
+            segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 15, 40)
+            state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
+            meta = {"title": title, "source": filename, "duration_s": _duration_s(src), "language": language}
+            markdown = build_audio_markdown(meta, segments)
+        elif doc_type == "video":
+            work_dir.mkdir(parents=True, exist_ok=True)
+            info = probe(src)
+            duration_s = info["duration_s"]
+            meta = {"title": title, "source": filename, "duration_s": duration_s, "language": language}
+            if not info["has_video"]:
+                # audio-only "video" → the audio pipeline (§5.5)
+                wav = extract_audio_16k(src, work_dir / "audio.wav")
+                state.update(doc_id, status="transcribing", stage="transcribing", progress=15, detail="transcriptie…")
+                segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 15, 40)
+                state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
+                markdown = build_audio_markdown(meta, segments)
+                note = "geen beeldspoor gevonden — verwerkt als audio"
+            elif not info["has_audio"]:
+                # visual-only video (§5.5)
+                scenes = build_scenes(src, float(env.video_scene_threshold), duration_s)
+                state.update(doc_id, status="describing", stage="describing", progress=20, detail=f"scènes: 0/{len(scenes)}")
+                scenes_desc = _describe_scenes(scenes, src, work_dir, doc_id, 20, 70, info.get("width"))
+                markdown = build_video_markdown(meta, scenes_desc, [], int(env.video_window_s))
+                note = "geen audiotrack gevonden"
+            else:
+                # dual pipeline: audio first (its segments are needed for the merge)
+                wav = extract_audio_16k(src, work_dir / "audio.wav")
+                scenes = build_scenes(src, float(env.video_scene_threshold), duration_s)
+                state.update(doc_id, status="transcribing", stage="transcribing", progress=20, detail="transcriptie…")
+                segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 20, 40)
+                state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
+                state.update(doc_id, status="describing", stage="describing", progress=40, detail=f"scènes: 0/{len(scenes)}")
+                scenes_desc = _describe_scenes(scenes, src, work_dir, doc_id, 40, 70, info.get("width"))
+                markdown = build_video_markdown(meta, scenes_desc, segments, int(env.video_window_s))
+        else:
+            raise RuntimeError(f"Onbekend type: {doc_type}")
+
+        md_path.write_text(markdown, encoding="utf-8")
+
+        # ── merging (video only) ──
+        if doc_type == "video":
+            state.update(doc_id, status="merging", stage="merging", progress=70, detail=note or "markdown klaar")
+
+        # ── chunking ──
+        state.update(doc_id, status="chunking", stage="chunking", progress=_chunking_start(doc_type), detail=note or "markdown klaar")
         chunks = chunk_markdown(markdown, doc_id)
         if not chunks:
-            raise RuntimeError("Geen chunks kunnen worden gegenereerd uit de tekstlaag.")
+            raise RuntimeError("Geen chunks kunnen worden gegenereerd uit de tekst.")
+        state.update(doc_id, progress=_chunking_end(doc_type), detail=f"{len(chunks)} chunks")
 
-        # 3. embedding — BGE-M3 (or mock) in batches of 16
-        state.update(doc_id, status="embedding", stage="embedding", progress=35)
+        # ── embedding ──
+        state.update(doc_id, status="embedding", stage="embedding", progress=_embedding_start(doc_type))
         total = len(chunks)
 
         def _progress(done: int, n: int) -> None:
-            state.update(doc_id, progress=35 + int(done / max(n, 1) * 55))
+            state.update(doc_id, progress=_embedding_start(doc_type) + int(done / max(n, 1) * (_embedding_end(doc_type) - _embedding_start(doc_type))))
 
         vectors = embed([c.chunk_markdown for c in chunks], on_progress=_progress)
 
-        # 4. stored — Qdrant upsert (cosine), manifest done
+        # ── stored ──
         payload_chunks = [
             {
                 "chunk_id": c.chunk_id,
                 "source": filename,
                 "title": title,
-                "type": "pdf",
+                "type": doc_type,
                 "page": c.page,
+                "start": c.start,
+                "end": c.end,
                 "chunk_index": c.chunk_index,
-                "language": "nl",
+                "language": language,
                 "chunk_markdown": c.chunk_markdown,
             }
             for c in chunks
@@ -179,10 +522,16 @@ def _ingest(doc_id: str, filename: str) -> None:
             progress=100,
             chunks=len(chunks),
             error=None,
+            detail=note or "Opgeslagen",
         )
-    except NoTextLayerError as e:
-        state.update(doc_id, status="error", stage="error", progress=0, error=str(e))
+        # cleanup work dir on success
+        if work_dir.exists():
+            shutil.rmtree(work_dir, ignore_errors=True)
     except Exception as e:
         state.update(
-            doc_id, status="error", stage="error", progress=0, error=f"{type(e).__name__}: {e}"
+            doc_id,
+            status="error",
+            stage="error",
+            progress=0,
+            error=str(e),
         )

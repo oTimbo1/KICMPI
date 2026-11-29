@@ -23,19 +23,20 @@ while true; do
 
     "$LLAMA_SERVER" \
       --alias "qwen3-vl-8b" \
-      --batch-size 2048 \
+      --batch-size 512 \
       --cache-type-k q8_0 \
       --cache-type-v q8_0 \
       --ctx-size 16384 \
       --flash-attn on \
       --host 0.0.0.0 \
+      --image-min-tokens 1024 \
       --jinja \
       --mmproj "$MMPROJ" \
       --model "$MODEL" \
       --n-gpu-layers all \
       --parallel 1 \
       --port "$PORT" \
-      --ubatch-size 2048 \
+      --ubatch-size 512 \
       --verbosity 2
 
     echo

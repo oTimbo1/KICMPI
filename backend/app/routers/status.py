@@ -60,6 +60,8 @@ def status():
         embedding = _probe(str(settings.get("embedding_base_url")), STATUS_PROBE_TIMEOUT)
 
     summary = _probe(str(settings.get("summary_base_url")), STATUS_PROBE_TIMEOUT)
+    vlm = _probe(str(settings.get("vlm_base_url")), STATUS_PROBE_TIMEOUT)
+    asr = _probe(str(settings.get("asr_base_url")), STATUS_PROBE_TIMEOUT)
 
     return StatusResponse(
         app="ok",
@@ -67,6 +69,8 @@ def status():
         qdrant=qdrant,
         embedding=embedding,
         summary=summary,
+        vlm=vlm,
+        asr=asr,
         qdrant_dashboard_url=str(settings.get("qdrant_dashboard_url") or ""),
     )
 

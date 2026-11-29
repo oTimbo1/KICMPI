@@ -1,5 +1,11 @@
 FROM python:3.12-slim
 
+# ffmpeg is the only heavy addition (media preparation — C7). No models,
+# no GPU, no weights inside the app containers.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PYTHONDONTWRITEBYTECODE=1

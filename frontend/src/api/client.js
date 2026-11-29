@@ -36,9 +36,10 @@ export const getHealth = () => request('/health')
 
 export const listDocuments = () => request('/documents')
 export const getDocument = (id) => request(`/documents/${id}`)
-export const uploadDocument = (file) => {
+export const uploadDocument = (file, language = 'nl') => {
   const form = new FormData()
   form.append('file', file)
+  form.append('language', language)
   return request('/documents', { method: 'POST', body: form, isForm: true })
 }
 export const deleteDocument = (id) => request(`/documents/${id}`, { method: 'DELETE' })

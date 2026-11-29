@@ -46,10 +46,20 @@ def _write(docs: dict[str, dict[str, Any]]) -> None:
     tmp.replace(_path())
 
 
-def create(doc_id: str, filename: str) -> dict[str, Any]:
+def create(
+    doc_id: str,
+    filename: str,
+    doc_type: str = "pdf",
+    language: str = "nl",
+    ext: str = ".pdf",
+) -> dict[str, Any]:
     entry = {
         "doc_id": doc_id,
         "filename": filename,
+        "type": doc_type,
+        "ext": ext,
+        "language": language,
+        "detail": None,
         "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "status": "uploaded",
         "stage": "uploaded",

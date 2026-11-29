@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field
 class DocumentOut(BaseModel):
     doc_id: str
     filename: str
+    type: str = "pdf"  # pdf | video | audio | image | text
+    language: str = "nl"  # nl | en | de | fr (audio/video lane + header)
+    detail: Optional[str] = None  # Dutch one-line progress line (e.g. "frames: 34/72")
     uploaded_at: str  # ISO 8601 (UTC)
     status: str  # uploaded | parsing | chunking | embedding | stored | error
     stage: str
@@ -38,7 +41,10 @@ class ChunkOut(BaseModel):
     doc_id: str
     source: str
     title: str
-    page: int
+    type: str = "pdf"  # pdf | video | audio | image | text
+    page: Optional[int] = None
+    start: Optional[int] = None  # seconds — video/audio
+    end: Optional[int] = None  # seconds — video/audio
     score: float
     text: str
 
@@ -71,6 +77,8 @@ class StatusResponse(BaseModel):
     qdrant: EndpointStatus
     embedding: EndpointStatus
     summary: EndpointStatus
+    vlm: EndpointStatus
+    asr: EndpointStatus
     # Browser-reachable URL of the Qdrant dashboard ("" = let the frontend
     # derive it from the app's own host + port 6333). The header's Qdrant
     # status dot links here in a new tab.

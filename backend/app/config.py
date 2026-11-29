@@ -39,15 +39,46 @@ class EnvDefaults(BaseSettings):
     embed_dims: int = 1024
     summary_base_url: str = "http://192.168.69.20:8082"
     summary_model: str = "qwen3-8b"
-    # Reserved for the full pipeline (later sprints) — stored, unused in v1
     vlm_base_url: str = "http://192.168.69.20:8084"
-    vlm_model: str = "qwen3-vl-8b-instruct"
+    vlm_model: str = "qwen3-vl-8b"
     asr_base_url: str = "http://192.168.69.20:8083"
-    asr_model: str = "whisper-large-v3"
+    asr_model: str = "Whisper-Large-v3"
 
     # behaviour
     embed_mock: bool = False
-    upload_max_mb: int = 25
+
+    # ── v2 media pipeline ────────────────────────────────────────────────
+    # Video time-stamps: fixed windows (seconds) defined first — the video is
+    # cut into those pieces before any content is processed (design model).
+    video_window_s: int = 30
+    # Explicit scene-change detection threshold (ffmpeg select/scene) —
+    # scenes with a change score above this are cut; one representative frame
+    # per scene is sent to the VLM.
+    video_scene_threshold: float = 0.4
+    # Frame width (px) for the per-scene representative frame sent to the VLM.
+    # The pipeline never upscales beyond the source resolution (see the
+    # orchestrator) — the effective width is min(source_width, frame_width).
+    frame_width: int = 1920
+    # PDF page render DPI (PyMuPDF)
+    pdf_render_dpi: int = 150
+    # Fallback ASR language (per-upload dropdown overrides it, §6)
+    asr_lang: str = "nl"
+    # Per-role HTTP timeouts (seconds)
+    asr_timeout_s: int = 1800
+    vlm_timeout_s: int = 120
+    # VLM response cap — bounds non-terminating generation under heavy
+    # model-system load (e.g. 60/64 GB unified memory on the Strix Halo).
+    # Normal answers are ~200–500 tokens; 2048 tokens at ~39 t/s ≈ 55 s,
+    # comfortably inside the 120 s timeout. Never truncates a healthy
+    # response (see PLAN §12.3).
+    vlm_max_tokens: int = 2048
+
+    # per-type upload limits (MB) — v1's single 25 MB limit is superseded (§4.6)
+    upload_max_mb_pdf: int = 100
+    upload_max_mb_image: int = 100
+    upload_max_mb_audio: int = 512
+    upload_max_mb_video: int = 5120
+    upload_max_mb_text: int = 25
 
     # local paths (Docker volumes)
     uploads_dir: str = "/data/uploads"
@@ -135,3 +166,35 @@ def norm_url(url: str | None) -> str:
         if url.endswith(suffix):
             return url[: -len(suffix)]
     return url
+
+
+# ── v2 media-pipeline helpers ────────────────────────────────────────────────
+
+#: Upload-type allow-lists (extensions). The canonical ``type`` per upload.
+TYPE_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    "pdf": (".pdf",),
+    "video": (".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"),
+    "image": (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tiff", ".tif"),
+    "audio": (".wav", ".mp3", ".m4a", ".ogg", ".flac"),
+    "text": (".txt", ".md"),
+}
+
+#: Canonical extension for a type (used to name the stored original).
+TYPE_DEFAULT_EXTENSION: dict[str, str] = {
+    "pdf": ".pdf",
+    "video": ".mp4",
+    "image": ".png",
+    "audio": ".wav",
+    "text": ".txt",
+}
+
+#: Per-type upload limit (MB) from env/defaults — the v1 single limit is gone.
+def upload_limit_mb(doc_type: str) -> int:
+    key = f"upload_max_mb_{doc_type}"
+    return int(getattr(env, key))
+
+
+def allowed_language(value: str | None) -> str | None:
+    """Validate a per-upload ASR/header language (nl/en/de/fr)."""
+    v = (value or "").strip().lower()
+    return v if v in ("nl", "en", "de", "fr") else None
