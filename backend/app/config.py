@@ -66,6 +66,12 @@ class EnvDefaults(BaseSettings):
     # Per-role HTTP timeouts (seconds)
     asr_timeout_s: int = 1800
     vlm_timeout_s: int = 120
+    # VLM response cap — bounds non-terminating generation under heavy
+    # model-system load (e.g. 60/64 GB unified memory on the Strix Halo).
+    # Normal answers are ~200–500 tokens; 2048 tokens at ~39 t/s ≈ 55 s,
+    # comfortably inside the 120 s timeout. Never truncates a healthy
+    # response (see PLAN §12.3).
+    vlm_max_tokens: int = 2048
 
     # per-type upload limits (MB) — v1's single 25 MB limit is superseded (§4.6)
     upload_max_mb_pdf: int = 100

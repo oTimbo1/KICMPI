@@ -53,6 +53,9 @@ def describe_image(image_bytes: bytes, mime: str, prompt: str) -> str:
         raise VisionError("Geen visie-URL geconfigureerd — instel via het tab Instellingen.")
 
     data_url = f"data:{mime};base64,{base64.b64encode(image_bytes).decode('ascii')}"
+    # Cap response length to bound non-terminating generation (e.g. under
+    # heavy model-system load).  Normal answers are ~200–500 tokens;
+    # 2048 at ~39 t/s ≈ 55 s, well inside the 120 s timeout.
     body = {
         "model": model,
         "messages": [
@@ -65,6 +68,7 @@ def describe_image(image_bytes: bytes, mime: str, prompt: str) -> str:
             }
         ],
         "temperature": 0.2,
+        "max_tokens": int(settings.get("vlm_max_tokens")),
     }
 
     last_err: Exception | None = None

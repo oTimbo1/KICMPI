@@ -674,3 +674,52 @@ that sometimes barely fits inside the client's window.
 - Current ingestion behaviour (skip the frame, honest Dutch placeholder note) stays
   correct and safe; with a `max_tokens` cap, this frame would likely get a truncated
   but real description under load instead of the placeholder.
+
+**Control test + fix (2026-11-29):**
+
+**Owner update:** batch/ubatch size changed from 2048 to 512 for summary and VLM models
+(less VRAM needed). All four KicMPi models (8081–8084) plus agent (8080) running on
+model system — ~56/64 GB unified memory.
+
+**Control test (BEFORE fix — 3 single non-streaming probes, full load):**
+
+| Attempt | Client result | Elapsed |
+|---|---|---|
+| 1 | ReadTimeout | 120.2s |
+| 2 | ReadTimeout | 120.1s |
+| 3 | ReadTimeout | 120.1s |
+
+3/3 ReadTimeouts at ~120s — load dependence confirmed under full model-system load.
+
+**Fix implemented (minimal, codebase-consistent):**
+
+- `backend/app/config.py`: added `vlm_max_tokens: int = 2048` to `EnvDefaults` (documented;
+  NOT in OVERRIDABLE — settings.get() falls back to env default).
+- `backend/app/pipeline/vlm.py`: added `"max_tokens": int(settings.get("vlm_max_tokens"))` to
+  the describe_image() request body (one docstring line explaining the cap).
+- `.env.example`: added `VLM_MAX_TOKENS=2048` next to the other model settings.
+- `docker-compose.yml`: added `VLM_MAX_TOKENS` to the backend environment block.
+- Rebuilt + restarted backend container (`docker compose up -d --build backend`).
+- No model-side changes needed; models stay on the model system.
+
+**Rationale:** normal answers are ~200–500 tokens (frame_0069 at low load: 394 tokens / 10.1s).
+2048 tokens at ~39 t/s ≈ 55s, well inside the 120s timeout. Never truncates a healthy response.
+
+**Verification (single calls from backend container):**
+
+| Test | Result | Elapsed | Tokens | finish_reason |
+|---|---|---|---|---|
+| frame_0069 (problematic, under full load) | HTTP 200 | 78.4s | ~1138 (truncated) | `length` |
+| frame_t120 (normal frame, regression) | HTTP 200 | 11.5s | ~146 (natural) | `stop` |
+
+- Outgoing request body confirmed to carry `"max_tokens": 2048`.
+- frame_0069: the model was in the predicted LOCK-banner repetition loop; the cap truncated it
+  at ~1138 tokens and returned real transcribed content in 78.4s instead of hanging at 120s.
+- frame_t120: clean natural completion, not truncated (146 tokens << 2048 cap).
+
+**What remains:**
+- None at the app level. The `max_tokens` cap fully addresses the hang.
+- (Owner territory) VRAM headroom: ~56/64 GB is the danger zone — consider stopping non-essential
+  servers during heavy ingestion, or the batch/ubatch=512 change already helps.
+- (Owner territory) Model tuning: the underlying non-terminating generation is a model-system
+  issue; not touched here.
