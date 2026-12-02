@@ -17,9 +17,21 @@ services:
     build: ./frontend
     container_name: kicmpi-frontend
     ports:
+<<<<<<< HEAD
+      - "8000:8000"
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      HF_HOME: /cache/huggingface
+    volumes:
+      - ./pdfs:/app/pdfs
+      - hf_cache:/cache/huggingface
+=======
       # Explicit 0.0.0.0 binding so the app is reachable from the LAN,
       # not just localhost.
       - "0.0.0.0:${APP_PORT:-8090}:80"
+>>>>>>> 4b6a0739329489cbd090790fc019f5950f7b795a
     depends_on:
       - backend
     restart: unless-stopped

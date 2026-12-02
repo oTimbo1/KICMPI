@@ -1,0 +1,6 @@
+PyMuPDF
+numpy
+pytesseract
+Pillow
+sentence-transformers
+scikit-learn

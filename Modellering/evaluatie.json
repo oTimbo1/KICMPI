@@ -1,0 +1,729 @@
+{
+  "gelabelde_documenten": 20,
+  "geevalueerde_documenten": 20,
+  "ontbrekende_pdfs": [],
+  "mislukte_voorspellingen": [],
+  "exact_match_accuracy": 0.2,
+  "micro": {
+    "tp": 65,
+    "fp": 22,
+    "fn": 16,
+    "precision": 0.7471264367816092,
+    "recall": 0.8024691358024691,
+    "f1": 0.7738095238095238
+  },
+  "per_groep": {
+    "kennisgebied": {
+      "tp": 65,
+      "fp": 22,
+      "fn": 16,
+      "precision": 0.7471264367816092,
+      "recall": 0.8024691358024691,
+      "f1": 0.7738095238095238
+    }
+  },
+  "per_tag": {
+    "kennisgebied": {
+      "Flens & lekdichtheid": {
+        "tp": 2,
+        "fp": 2,
+        "fn": 1,
+        "precision": 0.5,
+        "recall": 0.6666666666666666,
+        "f1": 0.5714285714285714
+      },
+      "Industrieel reinigen": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6666666666666666
+      },
+      "Inspectie & NDT": {
+        "tp": 5,
+        "fp": 3,
+        "fn": 1,
+        "precision": 0.625,
+        "recall": 0.8333333333333334,
+        "f1": 0.7142857142857143
+      },
+      "Asset Integrity & Corrosie": {
+        "tp": 3,
+        "fp": 2,
+        "fn": 1,
+        "precision": 0.6,
+        "recall": 0.75,
+        "f1": 0.6666666666666666
+      },
+      "Smart Maintenance & Monitoring": {
+        "tp": 8,
+        "fp": 3,
+        "fn": 0,
+        "precision": 0.7272727272727273,
+        "recall": 1.0,
+        "f1": 0.8421052631578947
+      },
+      "Onderhoudsmanagement": {
+        "tp": 4,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.8,
+        "recall": 1.0,
+        "f1": 0.8888888888888888
+      },
+      "Robotica & Automatisering": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.75,
+        "f1": 0.8571428571428571
+      },
+      "AI & Data": {
+        "tp": 4,
+        "fp": 1,
+        "fn": 2,
+        "precision": 0.8,
+        "recall": 0.6666666666666666,
+        "f1": 0.7272727272727273
+      },
+      "Veiligheid": {
+        "tp": 11,
+        "fp": 2,
+        "fn": 1,
+        "precision": 0.8461538461538461,
+        "recall": 0.9166666666666666,
+        "f1": 0.88
+      },
+      "Regelgeving": {
+        "tp": 0,
+        "fp": 1,
+        "fn": 2,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "Energie & Milieu": {
+        "tp": 5,
+        "fp": 0,
+        "fn": 3,
+        "precision": 1.0,
+        "recall": 0.625,
+        "f1": 0.7692307692307693
+      },
+      "Circulair onderhoud": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": null,
+        "recall": null,
+        "f1": null
+      },
+      "Machines & Installaties": {
+        "tp": 3,
+        "fp": 5,
+        "fn": 0,
+        "precision": 0.375,
+        "recall": 1.0,
+        "f1": 0.5454545454545454
+      },
+      "Civiele werken": {
+        "tp": 5,
+        "fp": 2,
+        "fn": 2,
+        "precision": 0.7142857142857143,
+        "recall": 0.7142857142857143,
+        "f1": 0.7142857142857143
+      },
+      "Vakmanschap": {
+        "tp": 4,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.8,
+        "f1": 0.8888888888888888
+      },
+      "Innovatie & Testen": {
+        "tp": 7,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    }
+  },
+  "per_document": {
+    "kicmpi_bestanden/23.10.12_-_presentatie_kv-techniek_0.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Robotica & Automatisering"
+        ],
+        "voorspeld": [],
+        "tp": [],
+        "fp": [],
+        "fn": [
+          "Robotica & Automatisering"
+        ]
+      }
+    },
+    "kicmpi_bestanden/10-12-2024_presentatie_itv-werksessie_test-_en_onderzoekscentrum.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Civiele werken",
+          "Energie & Milieu",
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Civiele werken",
+          "Energie & Milieu",
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Civiele werken",
+          "Energie & Milieu",
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "fp": [],
+        "fn": []
+      }
+    },
+    "kicmpi_bestanden/23.10.12_emerson_xxl_demo_0.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "AI & Data",
+          "Innovatie & Testen",
+          "Smart Maintenance & Monitoring"
+        ],
+        "voorspeld": [
+          "AI & Data",
+          "Asset Integrity & Corrosie",
+          "Innovatie & Testen",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "tp": [
+          "AI & Data",
+          "Innovatie & Testen",
+          "Smart Maintenance & Monitoring"
+        ],
+        "fp": [
+          "Asset Integrity & Corrosie",
+          "Veiligheid"
+        ],
+        "fn": []
+      }
+    },
+    "kicmpi_bestanden/23.10.12_-_presentatie_skyebase_-_vlissingen_0.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "AI & Data",
+          "Asset Integrity & Corrosie",
+          "Innovatie & Testen",
+          "Inspectie & NDT",
+          "Smart Maintenance & Monitoring"
+        ],
+        "voorspeld": [
+          "AI & Data",
+          "Asset Integrity & Corrosie",
+          "Innovatie & Testen",
+          "Inspectie & NDT",
+          "Smart Maintenance & Monitoring"
+        ],
+        "tp": [
+          "AI & Data",
+          "Asset Integrity & Corrosie",
+          "Innovatie & Testen",
+          "Inspectie & NDT",
+          "Smart Maintenance & Monitoring"
+        ],
+        "fp": [],
+        "fn": []
+      }
+    },
+    "kicmpi_bestanden/14-05-2024_presentatie_rmg_messtechnik_gmbh.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Energie & Milieu",
+          "Flens & lekdichtheid",
+          "Machines & Installaties",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Energie & Milieu",
+          "Flens & lekdichtheid",
+          "Machines & Installaties"
+        ],
+        "tp": [
+          "Energie & Milieu",
+          "Flens & lekdichtheid",
+          "Machines & Installaties"
+        ],
+        "fp": [],
+        "fn": [
+          "Veiligheid"
+        ]
+      }
+    },
+    "kicmpi_bestanden/23.10.12_presentatie_exrobotics_project_iri_0.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Inspectie & NDT",
+          "Robotica & Automatisering"
+        ],
+        "voorspeld": [
+          "Inspectie & NDT",
+          "Robotica & Automatisering"
+        ],
+        "tp": [
+          "Inspectie & NDT",
+          "Robotica & Automatisering"
+        ],
+        "fp": [],
+        "fn": []
+      }
+    },
+    "kicmpi_bestanden/23.10.12_presentatie_id-tec_project_iri__0.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "AI & Data",
+          "Industrieel reinigen",
+          "Inspectie & NDT",
+          "Machines & Installaties",
+          "Robotica & Automatisering"
+        ],
+        "voorspeld": [
+          "AI & Data",
+          "Inspectie & NDT",
+          "Machines & Installaties",
+          "Robotica & Automatisering",
+          "Smart Maintenance & Monitoring"
+        ],
+        "tp": [
+          "AI & Data",
+          "Inspectie & NDT",
+          "Machines & Installaties",
+          "Robotica & Automatisering"
+        ],
+        "fp": [
+          "Smart Maintenance & Monitoring"
+        ],
+        "fn": [
+          "Industrieel reinigen"
+        ]
+      }
+    },
+    "kicmpi_bestanden/23.10.12_presentatie_terra_inspectioneering_project_iri_0.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Inspectie & NDT",
+          "Robotica & Automatisering",
+          "Smart Maintenance & Monitoring"
+        ],
+        "voorspeld": [
+          "AI & Data",
+          "Inspectie & NDT",
+          "Robotica & Automatisering",
+          "Smart Maintenance & Monitoring"
+        ],
+        "tp": [
+          "Inspectie & NDT",
+          "Robotica & Automatisering",
+          "Smart Maintenance & Monitoring"
+        ],
+        "fp": [
+          "AI & Data"
+        ],
+        "fn": []
+      }
+    },
+    "kicmpi_bestanden/2504_kicmpi_-_gradyent-_intro.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "AI & Data",
+          "Energie & Milieu",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Energie & Milieu",
+          "Machines & Installaties",
+          "Onderhoudsmanagement",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Energie & Milieu",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "fp": [
+          "Machines & Installaties",
+          "Onderhoudsmanagement"
+        ],
+        "fn": [
+          "AI & Data"
+        ]
+      }
+    },
+    "kicmpi_bestanden/250319_circulair_event_programma_presentatie_itv_break_out_opdracht.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Civiele werken",
+          "Energie & Milieu",
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Civiele werken",
+          "Innovatie & Testen",
+          "Machines & Installaties",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Civiele werken",
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "fp": [
+          "Machines & Installaties"
+        ],
+        "fn": [
+          "Energie & Milieu"
+        ]
+      }
+    },
+    "kicmpi_bestanden/loctite-pulse_general_presentation_ib_kicmpi_-_04-07-2023.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Energie & Milieu",
+          "Flens & lekdichtheid",
+          "Onderhoudsmanagement",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Asset Integrity & Corrosie",
+          "Flens & lekdichtheid",
+          "Onderhoudsmanagement",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Flens & lekdichtheid",
+          "Onderhoudsmanagement",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "fp": [
+          "Asset Integrity & Corrosie"
+        ],
+        "fn": [
+          "Energie & Milieu"
+        ]
+      }
+    },
+    "kicmpi_bestanden/pres_fuqon_quality_digitalization_2023_r0.7_kicmpi_3.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Energie & Milieu",
+          "Innovatie & Testen",
+          "Regelgeving",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Flens & lekdichtheid",
+          "Innovatie & Testen",
+          "Inspectie & NDT",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Innovatie & Testen",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "fp": [
+          "Flens & lekdichtheid",
+          "Inspectie & NDT"
+        ],
+        "fn": [
+          "Energie & Milieu",
+          "Regelgeving"
+        ]
+      }
+    },
+    "kicmpi_bestanden/presentatie_boskalis_environmental.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Civiele werken",
+          "Energie & Milieu",
+          "Industrieel reinigen"
+        ],
+        "voorspeld": [
+          "Civiele werken",
+          "Energie & Milieu",
+          "Flens & lekdichtheid",
+          "Industrieel reinigen",
+          "Machines & Installaties"
+        ],
+        "tp": [
+          "Civiele werken",
+          "Energie & Milieu",
+          "Industrieel reinigen"
+        ],
+        "fp": [
+          "Flens & lekdichtheid",
+          "Machines & Installaties"
+        ],
+        "fn": []
+      }
+    },
+    "kicmpi_bestanden/presentatie_corrosiemanagement_in_havenomgeving_nsp.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Asset Integrity & Corrosie",
+          "Civiele werken",
+          "Inspectie & NDT",
+          "Onderhoudsmanagement",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Asset Integrity & Corrosie",
+          "Onderhoudsmanagement",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Asset Integrity & Corrosie",
+          "Onderhoudsmanagement",
+          "Veiligheid"
+        ],
+        "fp": [],
+        "fn": [
+          "Civiele werken",
+          "Inspectie & NDT"
+        ]
+      }
+    },
+    "kicmpi_bestanden/presentatie_haalbaarheidsonderzoek_itv_28_januarai_2025.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Civiele werken",
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Civiele werken",
+          "Innovatie & Testen",
+          "Inspectie & NDT",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Civiele werken",
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "fp": [
+          "Inspectie & NDT"
+        ],
+        "fn": []
+      }
+    },
+    "kicmpi_bestanden/presentatie_omniboost.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "AI & Data",
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Civiele werken",
+          "Innovatie & Testen",
+          "Machines & Installaties",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Innovatie & Testen",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "fp": [
+          "Civiele werken",
+          "Machines & Installaties"
+        ],
+        "fn": [
+          "AI & Data"
+        ]
+      }
+    },
+    "kicmpi_bestanden/presentatie_rijkswaterstaat_2.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "AI & Data",
+          "Civiele werken",
+          "Smart Maintenance & Monitoring",
+          "Vakmanschap",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "AI & Data",
+          "Inspectie & NDT",
+          "Regelgeving",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "tp": [
+          "AI & Data",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "fp": [
+          "Inspectie & NDT",
+          "Regelgeving"
+        ],
+        "fn": [
+          "Civiele werken",
+          "Vakmanschap"
+        ]
+      }
+    },
+    "kicmpi_bestanden/presentatie_sfa-testsystemen.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Asset Integrity & Corrosie",
+          "Flens & lekdichtheid",
+          "Inspectie & NDT",
+          "Regelgeving"
+        ],
+        "voorspeld": [
+          "Asset Integrity & Corrosie",
+          "Civiele werken",
+          "Inspectie & NDT",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Asset Integrity & Corrosie",
+          "Inspectie & NDT"
+        ],
+        "fp": [
+          "Civiele werken",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "fn": [
+          "Flens & lekdichtheid",
+          "Regelgeving"
+        ]
+      }
+    },
+    "kicmpi_bestanden/presentatie_siestar_slim_batterij_energieopslag.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Energie & Milieu",
+          "Machines & Installaties",
+          "Onderhoudsmanagement",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Energie & Milieu",
+          "Machines & Installaties",
+          "Onderhoudsmanagement",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Energie & Milieu",
+          "Machines & Installaties",
+          "Onderhoudsmanagement",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "fp": [],
+        "fn": []
+      }
+    },
+    "kicmpi_bestanden/presentatie_tis_veiligheid_en_uitvoering_fire_proofing.pdf": {
+      "kennisgebied": {
+        "referentie": [
+          "Asset Integrity & Corrosie",
+          "Civiele werken",
+          "Onderhoudsmanagement",
+          "Veiligheid"
+        ],
+        "voorspeld": [
+          "Civiele werken",
+          "Machines & Installaties",
+          "Onderhoudsmanagement",
+          "Smart Maintenance & Monitoring",
+          "Veiligheid"
+        ],
+        "tp": [
+          "Civiele werken",
+          "Onderhoudsmanagement",
+          "Veiligheid"
+        ],
+        "fp": [
+          "Machines & Installaties",
+          "Smart Maintenance & Monitoring"
+        ],
+        "fn": [
+          "Asset Integrity & Corrosie"
+        ]
+      }
+    }
+  },
+  "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+  "drempels": {
+    "kennisgebied": 0.5
+  },
+  "max_tags": {
+    "kennisgebied": 5
+  },
+  "ocr_beschikbaar": true,
+  "ocr_talen": "nld+eng",
+  "zero_shot_kalibratie": {
+    "midpoint": 0.35,
+    "scale": 0.05
+  },
+  "getrainde_tags": {
+    "kennisgebied": []
+  },
+  "zero_shot_tags": {
+    "kennisgebied": [
+      "Flens & lekdichtheid",
+      "Industrieel reinigen",
+      "Inspectie & NDT",
+      "Asset Integrity & Corrosie",
+      "Smart Maintenance & Monitoring",
+      "Onderhoudsmanagement",
+      "Robotica & Automatisering",
+      "AI & Data",
+      "Veiligheid",
+      "Regelgeving",
+      "Energie & Milieu",
+      "Circulair onderhoud",
+      "Machines & Installaties",
+      "Civiele werken",
+      "Vakmanschap",
+      "Innovatie & Testen"
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+name: kicmpi-modelliring
+
+services:
+  modelliring:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.12-slim
+
+        # pytesseract is alleen een wrapper: de tesseract-binary moet in de image zitten
+        RUN apt-get update && apt-get install -y --no-install-recommends \
+              tesseract-ocr tesseract-ocr-nld tesseract-ocr-eng \
+            && rm -rf /var/lib/apt/lists/*
+
+        WORKDIR /app
+
+        # CPU-only torch eerst, scheelt meerdere GB t.o.v. de standaard CUDA-build
+        RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+
+        COPY requirements.txt .
+        RUN pip install --no-cache-dir -r requirements.txt
+
+        COPY . .
+        CMD ["python", "main.py"]
+    container_name: kicmpi-modelliring
+    environment:
+      HF_HOME: /data/hf_cache
+    volumes:
+      - hf_cache:/data/hf_cache
+    restart: unless-stopped
+
+volumes:
+  hf_cache:   # sentence-transformers / HuggingFace modelcache

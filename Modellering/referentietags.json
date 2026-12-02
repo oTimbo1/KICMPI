@@ -1,0 +1,144 @@
+{
+  "documenten": [
+    {
+      "bestand": "23.10.12_-_presentatie_kv-techniek_0.pdf",
+      "tags": {
+        "kennisgebied": ["Robotica & Automatisering"]
+      },
+      "toelichting": "Dia's 3–5 tonen mobiele magazijnrobots, robotarmen en geautomatiseerde productiecellen."
+    },
+    {
+      "bestand": "10-12-2024_presentatie_itv-werksessie_test-_en_onderzoekscentrum.pdf",
+      "tags": {
+        "kennisgebied": ["Energie & Milieu", "Veiligheid", "Vakmanschap", "Innovatie & Testen", "Civiele werken"]
+      },
+      "toelichting": "ITV-werksessie over het testen van risico's van nieuwe energiedragers en het opleiden van veiligheidsprofessionals. De andere labs verschijnen als context bij het ITV-programma."
+    },
+    {
+      "bestand": "23.10.12_emerson_xxl_demo_0.pdf",
+      "tags": {
+        "kennisgebied": ["Smart Maintenance & Monitoring", "AI & Data", "Innovatie & Testen"]
+      },
+      "toelichting": "IT/OT-integratie, realtime data-analyse voor minder stilstand en een sensor-naar-cloud-pilot met API's en 4G/5G. De tag AI & Data dekt hier data-analyse."
+    },
+    {
+      "bestand": "23.10.12_-_presentatie_skyebase_-_vlissingen_0.pdf",
+      "tags": {
+        "kennisgebied": ["Inspectie & NDT", "AI & Data", "Asset Integrity & Corrosie", "Innovatie & Testen", "Smart Maintenance & Monitoring"]
+      },
+      "toelichting": "Drone-inspecties van industriële assets en AI voor schadeherkenning, met onder meer putcorrosie, roest en visuele inspectie. De drie gekozen tags dekken de hoofddemo's."
+    },
+    {
+      "bestand": "14-05-2024_presentatie_rmg_messtechnik_gmbh.pdf",
+      "tags": {
+        "kennisgebied": ["Flens & lekdichtheid", "Machines & Installaties", "Energie & Milieu", "Veiligheid"]
+      },
+      "toelichting": "Gaschromatografie en sensoren voor gaskwaliteit, proces- en motorregeling, waterstof in gasmengsels en ATEX-specificaties van de meetapparatuur."
+    },
+    {
+      "bestand": "23_10_12_presentatie_exrobotics_project_iri_0.pdf",
+      "tags": {
+        "kennisgebied": ["Robotica & Automatisering", "Inspectie & NDT"]
+      },
+      "toelichting": "IRI-project van EX Robotics: een slangrobot voor wanddiktemeting in leidingen, van principe tot prototype. Horizontaal, verticaal en 1D-bochten zijn getest; kleppen en obstakels zijn niet afgerond."
+    },
+    {
+      "bestand": "23_10_12_presentatie_id-tec_project_iri__0.pdf",
+      "tags": {
+        "kennisgebied": ["Robotica & Automatisering", "Inspectie & NDT", "Industrieel reinigen", "Machines & Installaties", "AI & Data"]
+      },
+      "toelichting": "IRI-project van ID-TEC: een bolvormige inspectierobot voor niet-betreedbare ruimtes, de R600 rupsrobot voor tankcleaning, vacuüm- en hogedrukreiniging en een lasrobot (Non-Entry Welding). Lassen valt onder Machines & Installaties."
+    },
+    {
+      "bestand": "23_10_12_presentatie_terra_inspectioneering_project_iri_0.pdf",
+      "tags": {
+        "kennisgebied": ["Inspectie & NDT", "Robotica & Automatisering", "Smart Maintenance & Monitoring"]
+      },
+      "toelichting": "Terra Inspectioneering doet EEMUA/API-tankinspecties met drones. Er is een nieuwe drone ontwikkeld met Visual Inertial Odometry (VIO), die X-, Y- en Z-coördinaten van wanddiktemetingen vastlegt, met cloudrapportage."
+    },
+    {
+      "bestand": "2504_kicmpi_-_gradyent-_intro.pdf",
+      "tags": {
+        "kennisgebied": ["AI & Data", "Energie & Milieu", "Smart Maintenance & Monitoring", "Veiligheid"]
+      },
+      "toelichting": "Gradyent bouwt digital twins van stoom- en warmtenetwerken, met fysica en machine learning voor optimalisatie, vraagvoorspelling en CO₂-reductie. Ook: minder venting, minder downtime en scenario's voor netwerkuitbreiding."
+    },
+    {
+      "bestand": "250319_circulair_event_programma_presentatie_itv_break_out_opdracht.pdf",
+      "tags": {
+        "kennisgebied": ["Civiele werken", "Innovatie & Testen", "Vakmanschap", "Veiligheid", "Energie & Milieu"]
+      },
+      "toelichting": "Circulaire-economie-event van ITV over de R-ladder en break-outs (grondstoffen, materialen, water, logistiek). Toelichting op ITV, Regio Deal NSPD, Test & Onderzoek Centrum (waterstof, ammoniak, batterijen), Safety Center en labs."
+    },
+    {
+      "bestand": "loctite-pulse_general_presentation_ib_kicmpi_-_04-07-2023.pdf",
+      "tags": {
+        "kennisgebied": ["Flens & lekdichtheid", "Smart Maintenance & Monitoring", "Veiligheid", "Onderhoudsmanagement", "Energie & Milieu"]
+      },
+      "toelichting": "Loctite Pulse (Henkel): continue monitoring met IoT-sensoren, vooral Smart Flange met koolstof-nanobuissensor voor lekdetectie bij flenzen, plus Smart Pipe en Smart Steam Trap. De slides schetsen de overgang van reactief naar predictief en prescriptief onderhoud, met duurzaamheid en milieuschade door lekkages als thema."
+    },
+    {
+      "bestand": "pres_fuqon_quality_digitalization_2023_r0_7_kicmpi_3.pdf",
+      "tags": {
+        "kennisgebied": ["Smart Maintenance & Monitoring", "Innovatie & Testen", "Veiligheid", "Energie & Milieu", "Regelgeving"]
+      },
+      "toelichting": "FuQon Q\\Skid: realtime NIR-meting van productkwaliteit in leidingen bij terminals, als vervanging van handmatige monstername. Met multivariate modellering en een zelflerend systeem, een gesloten ATEX-systeem, track & trace, compliance (REACH) en ondersteuning van duurzame brandstoffen."
+    },
+    {
+      "bestand": "presentatie_boskalis_environmental.pdf",
+      "tags": {
+        "kennisgebied": ["Energie & Milieu", "Civiele werken", "Industrieel reinigen"]
+      },
+      "toelichting": "Boskalis Environmental: PFAS-grondreiniging met soilwash-installatie en waterbehandeling, met hoog hergebruik van zand en puin (>85%) voor infrastructurele werken, en verwerking van AVI-bodemas en saneringen."
+    },
+    {
+      "bestand": "presentatie_corrosiemanagement_in_havenomgeving_nsp.pdf",
+      "tags": {
+        "kennisgebied": ["Asset Integrity & Corrosie", "Inspectie & NDT", "Civiele werken", "Onderhoudsmanagement", "Veiligheid"]
+      },
+      "toelichting": "North Sea Port over assetmanagement van 54 km kademuren: uniforme inspectiemethodiek (visuele inspecties, controle van anodes, alertheid op MIC), asset-managementsysteem (EAMS), voorraadbeheer en een schadecase in Gent."
+    },
+    {
+      "bestand": "presentatie_haalbaarheidsonderzoek_itv_28_januarai_2025.pdf",
+      "tags": {
+        "kennisgebied": ["Innovatie & Testen", "Vakmanschap", "Veiligheid", "Civiele werken"]
+      },
+      "toelichting": "Presentatie van het ITV-haalbaarheidsonderzoek (28 januari 2025): Regio Deal NSPD, onderdelen van het ITV (fieldlab, oefencentrum, Safety Street, Clubhuis), consortiumfase met Letter of Intent en een reeks werksessies. De themalabs (3D printen, AI, corrosie, circulair) komen alleen als sessies voorbij."
+    },
+    {
+      "bestand": "presentatie_omniboost.pdf",
+      "tags": {
+        "kennisgebied": ["Vakmanschap", "AI & Data", "Innovatie & Testen", "Veiligheid"]
+      },
+      "toelichting": "Omniboost (Terneuzen), een SaaS-dataplatform voor hospitality, over de arbeidsmarkt in Zeeland en de opleiding Business, IT & Management. Geen onderhoudsthema; hoofdzaak is vakmanschap/arbeidsmarkt en data-/IT-rollen zoals data scientist."
+    },
+    {
+      "bestand": "presentatie_rijkswaterstaat_2.pdf",
+      "tags": {
+        "kennisgebied": ["AI & Data", "Civiele werken", "Vakmanschap", "Smart Maintenance & Monitoring", "Veiligheid"]
+      },
+      "toelichting": "Datalab van Rijkswaterstaat: machine learning, beeldherkenning en sensoring (o.a. glasvezelsensoren voor file-staartongelukken) voor wegen en infrastructuur, met veiligheid als aandachtsgebied. Daarnaast Datalab Academy, masterclasses en kennisproducten. Gelezen via OCR, dus minder zeker."
+    },
+    {
+      "bestand": "presentatie_sfa-testsystemen.pdf",
+      "tags": {
+        "kennisgebied": ["Inspectie & NDT", "Regelgeving", "Regelgeving", "Flens & lekdichtheid", "Asset Integrity & Corrosie"]
+      },
+      "toelichting": "SFA-Testsystemen: luchttest en hydrologische inspectie van vloeistofdichte vloeren en opslagbassins (sensor met 0,05 mm nauwkeurigheid), rioolinspectie onder de Omgevingswet (AS SIKB 6700) en betoninspectie met betonschade, wapeningscorrosie en levensduur. Vloeistofdichtheid valt onder Flens & lekdichtheid."
+    },
+    {
+      "bestand": "presentatie_siestar_slim_batterij_energieopslag.pdf",
+      "tags": {
+        "kennisgebied": ["Energie & Milieu", "Machines & Installaties", "Smart Maintenance & Monitoring", "Veiligheid", "Onderhoudsmanagement" ]
+      },
+      "toelichting": "SieStar: slimme batterijopslag (BESS) en energiemanagement tegen netcongestie in Zeeland, voor peakshaving, load shifting en het laden van e-trucks. Schaalbare towers en containers met vermogenselektronica (PCS), een slim EMS met sensor- en celstatus en een 24/7 controlroom."
+    },
+    {
+      "bestand": "presentatie_tis_veiligheid_en_uitvoering_fire_proofing.pdf",
+      "tags": {
+        "kennisgebied": ["Veiligheid", "Asset Integrity & Corrosie", "Civiele werken", "Onderhoudsmanagement"]
+      },
+      "toelichting": "TIS (Technical Industrial Solutions): uitvoering van fire proofing (Fendolite) in de petrochemie met veiligheidsmaatregelen per werkstap (ATEX-materieel, LMRA, bereikbaarheid). Daarnaast coatings, Stopaq, carbon fiber wrapping, betonreparatie en voegafdichting."
+    }
+  ]
+}
