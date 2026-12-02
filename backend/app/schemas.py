@@ -6,26 +6,34 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 
-# ── Documents ─────────────────────────────────────────────────────────────────
+# ── Documents / Jobs ─────────────────────────────────────────────────────────
 
 class DocumentOut(BaseModel):
-    doc_id: str
+    job_id: str
     filename: str
     type: str = "pdf"  # pdf | video | audio | image | text
     language: str = "nl"  # nl | en | de | fr (audio/video lane + header)
     detail: Optional[str] = None  # Dutch one-line progress line (e.g. "frames: 34/72")
     uploaded_at: str  # ISO 8601 (UTC)
-    status: str  # uploaded | parsing | chunking | embedding | stored | error
+    status: str  # queued | running | cancelling | cancelled | error | stored
     stage: str
     progress: int = Field(ge=0, le=100)
     chunks: int = 0
     error: Optional[str] = None
 
+    model_config = {"populate_by_name": True}
+
+
+class JobOut(DocumentOut):
+    ext: str = ".pdf"
+    cancelled: bool = False
+    created_at: str = ""
+
 
 class UploadOut(BaseModel):
-    doc_id: str
+    job_id: str
     filename: str
-    status: str = "uploaded"
+    status: str = "queued"
 
 
 # ── Search ────────────────────────────────────────────────────────────────────

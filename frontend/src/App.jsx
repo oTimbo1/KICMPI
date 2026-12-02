@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import Header from './components/Header.jsx'
 import Hero from './components/Hero.jsx'
-import DocumentsView from './components/DocumentsView.jsx'
+import JobsView from './components/JobsView.jsx'
 import SearchView from './components/SearchView.jsx'
 import SettingsView from './components/SettingsView.jsx'
 import { getStatus } from './api/client.js'
 
 const TABS = [
-  { id: 'documenten', label: 'Documenten' },
+  { id: 'taken', label: 'Taken' },
   { id: 'zoeken', label: 'Zoeken' },
   { id: 'instellingen', label: 'Instellingen' },
 ]
@@ -23,7 +23,7 @@ const OFFLINE_STATUS = {
 }
 
 export default function App() {
-  const [tab, setTab] = useState('documenten')
+  const [tab, setTab] = useState('taken')
   const [status, setStatus] = useState(null)
 
   // Dots refresh on mount, on every view switch, and after settings saves.
@@ -44,7 +44,7 @@ export default function App() {
       <Header tabs={TABS} active={tab} onSelect={setTab} status={status} />
       <Hero />
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-6">
-        {tab === 'documenten' && <DocumentsView />}
+        {tab === 'taken' && <JobsView />}
         {tab === 'zoeken' && <SearchView />}
         {tab === 'instellingen' && <SettingsView onSaved={refreshStatus} />}
       </main>

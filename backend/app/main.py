@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import env
-from .routers import documents, search, settings as settings_router, status
+from .routers import documents, jobs, search, settings as settings_router, status
 
 
 @asynccontextmanager
@@ -38,6 +38,7 @@ app.add_middleware(
 )
 
 app.include_router(documents.router, prefix="/api")
+app.include_router(jobs.router, prefix="/api")
 app.include_router(search.router, prefix="/api")
 app.include_router(status.router, prefix="/api")
 app.include_router(settings_router.router, prefix="/api")
