@@ -1,4 +1,4 @@
-// v2 live pipeline progress — step list derived from the document's type
+// v2 live pipeline progress — step list derived from the job's type
 // (PLAN §5.4): parsing → transcribing → describing → merging → chunking →
 // embedding → stored, with the live `detail` line (e.g. "frames: 34/72").
 const STEPS_BY_TYPE = {
@@ -43,11 +43,19 @@ function stepIndex(doc) {
   const i = steps.findIndex((s) => s.key === doc.stage)
   if (i >= 0) return i
   if (doc.status === 'stored') return steps.length
-  if (doc.status === 'uploaded') return -1
+  if (doc.status === 'queued') return -1
+  if (doc.status === 'cancelled' || doc.status === 'cancelling') return -2
   return 0
 }
 
 export default function IngestProgress({ doc }) {
+  if (doc.status === 'cancelled' || doc.status === 'cancelling') {
+    return (
+      <p className="mt-2 rounded border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs font-medium text-orange-700">
+        {doc.status === 'cancelling' ? 'Bezig met annuleren…' : 'Geannuleerd'}
+      </p>
+    )
+  }
   if (doc.status === 'error') {
     return (
       <p className="mt-2 rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-kicmpi-error">
@@ -65,6 +73,8 @@ export default function IngestProgress({ doc }) {
 
   const steps = STEPS_BY_TYPE[doc.type] || STEPS_BY_TYPE.pdf
   const active = stepIndex(doc)
+  if (active < 0) return null // queued or cancelled
+
   return (
     <div className="mt-2" title="RAG-pijplijn in actie">
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1">

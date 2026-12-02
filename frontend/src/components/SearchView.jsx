@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react'
 import ChunkCard from './ChunkCard.jsx'
 import SummaryPanel from './SummaryPanel.jsx'
-import { listDocuments, search } from '../api/client.js'
+import { listJobs, search } from '../api/client.js'
 
 export default function SearchView() {
   const [query, setQuery] = useState('')
   const [topK, setTopK] = useState(5)
   const [docFilter, setDocFilter] = useState('')
-  const [docs, setDocs] = useState([])
+  const [jobs, setJobs] = useState([])
   const [results, setResults] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
   // Keep the document filter current (refresh after each search so newly
-  // ingested documents show up).
+  // ingested jobs show up).
   useEffect(() => {
-    listDocuments().then(setDocs).catch(() => {})
+    listJobs().then(setJobs).catch(() => {})
   }, [results])
 
   async function runSearch(e) {
@@ -42,7 +42,7 @@ export default function SearchView() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Stel een vraag in het Nederlands, bijv. ‘Hoe werkt het voorbeeldproject?’"
+            placeholder="Stel een vraag in het Nederlands, bijv. 'Hoe werkt het voorbeeldproject?'"
             className="input-pill flex-1 text-base"
           />
           <button type="submit" className="btn-primary" disabled={loading || !query.trim()}>
@@ -63,16 +63,16 @@ export default function SearchView() {
             </select>
           </label>
           <label className="flex items-center gap-2 text-kicmpi-slate">
-            Document
+            Bestand
             <select
               value={docFilter}
               onChange={(e) => setDocFilter(e.target.value)}
               className="max-w-xs rounded-full border border-kicmpi-line bg-white px-3 py-1.5"
             >
               <option value="">Alles</option>
-              {docs.map((d) => (
-                <option key={d.doc_id} value={d.doc_id}>
-                  {d.filename}
+              {jobs.map((j) => (
+                <option key={j.job_id} value={j.job_id}>
+                  {j.filename}
                 </option>
               ))}
             </select>

@@ -42,7 +42,12 @@ export const uploadDocument = (file, language = 'nl') => {
   form.append('language', language)
   return request('/documents', { method: 'POST', body: form, isForm: true })
 }
+export const cancelDocument = (id) => request(`/documents/${id}/cancel`, { method: 'POST' })
 export const deleteDocument = (id) => request(`/documents/${id}`, { method: 'DELETE' })
+
+export const listJobs = () => request('/jobs')
+export const cancelJob = (id) => request(`/jobs/${id}/cancel`, { method: 'POST' })
+export const deleteJob = (id) => request(`/jobs/${id}`, { method: 'DELETE' })
 
 export const search = ({ query, top_k = 5, doc_id = null }) =>
   request('/search', { method: 'POST', body: { query, top_k, doc_id } })

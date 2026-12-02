@@ -1,13 +1,19 @@
-"""Documents: upload, list, get, delete, original-file download + background
+"""Documents & Jobs: upload, list, get, cancel, delete, original-file download + background
 ingestion (PLAN v2 §5.4).
 
 Upload pipeline per type (v2):
     validate (extension + magic bytes + ffprobe for media) → save to volume
-    → manifest entry (type + language) → background ingestion (P2+ converters)
+    → job entry (type + language) → background ingestion (P2+ converters)
 
 Per-type upload limits (v2 §4.6): PDF 100 MB · image 100 MB · audio 512 MB ·
 video 5120 MB · text 25 MB. Oversize → 413, unknown/invalid type → 415, both
 with Dutch messages.
+
+**Job transactions (v3):** ingestion uses isolated Qdrant collections
+(`{collection}_iso_<doc_id>`) so chunks are never visible to search until the
+entire pipeline completes. The ``commit_isolated()`` call is the only path
+into the corpus. If the job is cancelled, ``discard_isolated()`` removes the
+temp data — nothing leaks.
 
 The original file is kept on the uploads volume as ``{doc_id}{ext}`` and served
 back through ``GET /{doc_id}/file`` (inline — the browser plays video/audio,
@@ -17,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import threading
 import uuid
@@ -25,8 +32,7 @@ from pathlib import Path
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-import shutil
-from .. import state, store
+from .. import job, store
 from ..config import (
     TYPE_EXTENSIONS,
     allowed_language,
@@ -49,7 +55,7 @@ from ..pipeline.text import build_text_markdown
 from ..pipeline.asr import transcribe
 from ..pipeline.vlm import describe_image
 from ..pipeline.prompts import FRAME_PROMPT
-from ..schemas import DocumentOut, UploadOut
+from ..schemas import JobOut, UploadOut
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -220,40 +226,40 @@ async def upload_document(
         target.unlink(missing_ok=True)
         raise HTTPException(status_code=415, detail="Dit is geen leesbaar tekstbestand.")
 
-    # 5. manifest entry + background ingestion
-    state.create(doc_id, filename, doc_type=doc_type, language=lang, ext=ext)
+    # 5. job entry + background ingestion
+    job.create(doc_id, filename, doc_type=doc_type, language=lang, ext=ext)
     threading.Thread(target=_ingest, args=(doc_id, filename, doc_type, lang, ext), daemon=True).start()
-    return UploadOut(doc_id=doc_id, filename=filename, status="uploaded")
+    return UploadOut(job_id=doc_id, filename=filename, status="queued")
 
 
-@router.get("", response_model=list[DocumentOut])
+@router.get("", response_model=list[JobOut])
 def list_documents():
-    return [DocumentOut(**entry) for entry in state.list_all()]
+    return [JobOut(**entry) for entry in job.list_all()]
 
 
-@router.get("/{doc_id}", response_model=DocumentOut)
-def get_document(doc_id: str):
-    entry = state.get(doc_id)
+@router.get("/{job_id}", response_model=JobOut)
+def get_document(job_id: str):
+    entry = job.get(job_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Document niet gevonden.")
-    return DocumentOut(**entry)
+    return JobOut(**entry)
 
 
-@router.get("/{doc_id}/file")
-def get_document_file(doc_id: str):
+@router.get("/{job_id}/file")
+def get_document_file(job_id: str):
     """Serve the original uploaded file (any v2 type), inline.
 
     ``Content-Disposition: inline`` so the browser's own viewer shows it
     (open in a new tab from the UI): video/audio play, images display,
     PDFs render, text displays.
     """
-    if not re.fullmatch(r"[0-9a-f]{32}", doc_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
         raise HTTPException(status_code=400, detail="Ongeldig document-id.")
-    entry = state.get(doc_id)
+    entry = job.get(job_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Document niet gevonden.")
     ext = entry.get("ext", ".pdf")
-    p = _uploads_dir() / f"{doc_id}{ext}"
+    p = _uploads_dir() / f"{job_id}{ext}"
     if not p.exists():
         raise HTTPException(status_code=410, detail="Het originele bestand is niet (meer) beschikbaar.")
     return FileResponse(
@@ -264,35 +270,71 @@ def get_document_file(doc_id: str):
     )
 
 
-@router.delete("/{doc_id}")
-def delete_document(doc_id: str):
-    entry = state.get(doc_id)
+@router.post("/{job_id}/cancel", response_model=dict)
+def cancel_document(job_id: str):
+    """Cancel an in-progress ingestion job.
+
+    The background thread will detect the cancellation at its next checkpoint
+    and roll back cleanly: discards any isolated chunks from Qdrant, never
+    commits to the corpus. The job entry remains in the manifest with status
+    "cancelled" so the user can see what happened.
+    """
+    entry = job.get(job_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Document niet gevonden.")
+
+    # If already in a terminal state, nothing to cancel
+    if entry["status"] in ("stored", "cancelled", "error"):
+        return {"ok": True, "job_id": job_id, "status": entry["status"], "message": "Taak is al gestopt"}
+
+    if job.cancel(job_id):
+        job.update(job_id, status="cancelling")
+        return {"ok": True, "job_id": job_id, "status": "cancelling"}
+
+    return {"ok": True, "job_id": job_id, "status": entry["status"], "message": "Taak is al gestopt"}
+
+
+@router.delete("/{job_id}", response_model=dict)
+def delete_document(job_id: str):
+    """Fully remove a job and all associated data.
+
+    This is a hard delete — removes manifest entry, original file, markdown,
+    work directory, and all Qdrant data (main collection + isolation collection
+    for safety).
+    """
+    entry = job.get(job_id)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Document niet gevonden.")
+
+    # Cancel first if still running (safety net)
+    if entry["status"] in ("queued", "running", "cancelling"):
+        job.cancel(job_id)
+
     try:
-        store.delete_by_doc(doc_id)
+        store.delete_by_doc(job_id)
     except Exception as e:
         raise HTTPException(
             status_code=500, detail=f"Vectors konden niet worden verwijderd: {e}"
         ) from e
+
     d = _uploads_dir()
     ext = entry.get("ext", ".pdf")
-    for p in (d / f"{doc_id}{ext}", d / f"{doc_id}.md"):
+    for p in (d / f"{job_id}{ext}", d / f"{job_id}.md"):
         if p.exists():
             p.unlink()
     # remove the per-doc work dir (extracted WAV / frames) if present
-    work = d / f"{doc_id}_work"
+    work = d / f"{job_id}_work"
     if work.exists():
         shutil.rmtree(work, ignore_errors=True)
-    state.remove(doc_id)
-    return {"ok": True, "doc_id": doc_id}
+    job.remove(job_id)
+    return {"ok": True, "job_id": job_id}
 
 
-# ── background ingestion ──────────────────────────────────────────────────────
+# ── background ingestion ─────────────────────────────────────────────────────
 
 
-def _work_dir(doc_id: str) -> Path:
-    return _uploads_dir() / f"{doc_id}_work"
+def _work_dir(job_id: str) -> Path:
+    return _uploads_dir() / f"{job_id}_work"
 
 
 def _segment_dicts(segments: list) -> list[dict]:
@@ -301,7 +343,7 @@ def _segment_dicts(segments: list) -> list[dict]:
 
 
 def _transcribe_long_wav(wav: Path, language: str, work_dir: Path,
-                          doc_id: str, p_from: int, p_to: int, stage: str = "transcribing") -> list[dict]:
+                         job_id: str, p_from: int, p_to: int, stage: str = "transcribing") -> list[dict]:
     """Transcribe a long WAV in fixed 60 s windows (the ASR endpoint rejects
     very large single payloads — HTTP 413). Segment timestamps are offset by
     the window start. A single window failing = the endpoint is down — the
@@ -310,7 +352,9 @@ def _transcribe_long_wav(wav: Path, language: str, work_dir: Path,
     segments: list[dict] = []
     for i, w in enumerate(windows):
         pct = p_from + int(i / max(len(windows), 1) * (p_to - p_from))
-        state.update(doc_id, status=stage, stage=stage, progress=pct,
+        if job.is_cancelled(job_id):
+            raise RuntimeError("Ingestion is geannuleerd door de gebruiker.")
+        job.update(job_id, status=stage, stage=stage, progress=pct,
                      detail=f"transcriptie… ({i + 1}/{len(windows)})")
         segs = _segment_dicts(transcribe(w["path"], language))
         for s in segs:
@@ -344,7 +388,7 @@ def _embedding_end(doc_type: str) -> int:
     return 95 if doc_type == "video" else 90
 
 
-def _describe_scenes(scenes: list[dict], src: Path, work_dir: Path, doc_id: str,
+def _describe_scenes(scenes: list[dict], src: Path, work_dir: Path, job_id: str,
                      p_from: int, p_to: int, src_width: int | None = None) -> list[dict]:
     """Visual-lane VLM calls with live detail ("scènes: x/y") and a per-scene
     failure note (a stuck scene must not kill the ingestion). If EVERY frame
@@ -363,6 +407,8 @@ def _describe_scenes(scenes: list[dict], src: Path, work_dir: Path, doc_id: str,
     failed = 0
     total_frames = 0
     for i, sc in enumerate(scenes):
+        if job.is_cancelled(job_id):
+            raise RuntimeError("Ingestion is geannuleerd door de gebruiker.")
         try:
             frame_paths = pick_scene_frames(
                 src, sc["start_s"], sc["end_s"], work_dir / "scenes", i, width
@@ -376,11 +422,13 @@ def _describe_scenes(scenes: list[dict], src: Path, work_dir: Path, doc_id: str,
                 "description": f"(beschrijving mislukt: {e})",
             })
             pct = p_from + int((i + 1) / max(total, 1) * (p_to - p_from))
-            state.update(doc_id, status="describing", stage="describing", progress=pct, detail=f"scènes: {i + 1}/{total}")
+            job.update(job_id, status="describing", stage="describing", progress=pct, detail=f"scènes: {i + 1}/{total}")
             continue
         total_frames += len(frame_paths)
         descriptions: list[str] = []
         for _, frame_path in frame_paths:
+            if job.is_cancelled(job_id):
+                raise RuntimeError("Ingestion is geannuleerd door de gebruiker.")
             try:
                 description = describe_image(frame_path.read_bytes(), "image/jpeg", FRAME_PROMPT)
             except Exception as e:
@@ -393,7 +441,7 @@ def _describe_scenes(scenes: list[dict], src: Path, work_dir: Path, doc_id: str,
             "description": "\n\n".join(d for d in descriptions if d.strip()),
         })
         pct = p_from + int((i + 1) / max(total, 1) * (p_to - p_from))
-        state.update(doc_id, status="describing", stage="describing", progress=pct, detail=f"scènes: {i + 1}/{total}")
+        job.update(job_id, status="describing", stage="describing", progress=pct, detail=f"scènes: {i + 1}/{total}")
     if total_frames == 0:
         raise RuntimeError("Het beeldspoor kon niet worden verwerkt — controleer het videobestand.")
     if failed == total_frames:
@@ -403,16 +451,23 @@ def _describe_scenes(scenes: list[dict], src: Path, work_dir: Path, doc_id: str,
     return out
 
 
-def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) -> None:
-    """Background ingestion (v2, §5.4): parsing → transcribing/describing →
+def _ingest(job_id: str, filename: str, doc_type: str, language: str, ext: str) -> None:
+    """Background ingestion (v2, §5.4 / v3 jobs): parsing → transcribing/describing →
     merging → chunking → embedding → stored. Stage/progress/detail are written
-    to the manifest after each step so the UI can poll at 1–2 s. Partial
-    failures are caught before anything is indexed (§5.5: never half-index).
-    The per-doc work dir is kept on error (debuggability), removed on success."""
+    to the manifest after each step so the UI can poll at 1–2 s.
+
+    **Job transactions:** chunks are stored in an isolated Qdrant collection
+    during ingestion. Only when the entire pipeline completes successfully are
+    they committed to the main collection via ``store.commit_isolated()``.
+    If the job is cancelled or fails, ``store.discard_isolated()`` removes
+    the temp data — nothing leaks into the corpus.
+
+    The per-doc work dir is kept on error (debuggability), removed on success.
+    """
     d = _uploads_dir()
-    src = d / f"{doc_id}{ext}"
-    md_path = d / f"{doc_id}.md"
-    work_dir = _work_dir(doc_id)
+    src = d / f"{job_id}{ext}"
+    md_path = d / f"{job_id}.md"
+    work_dir = _work_dir(job_id)
     title = Path(filename).stem
     note: str | None = None
 
@@ -421,26 +476,28 @@ def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) 
             raise RuntimeError("Het geüploade bestand is niet meer beschikbaar.")
 
         # ── parsing / converter (type-specific stages) ──
-        state.update(doc_id, status="parsing", stage="parsing", progress=5, detail=None)
+        job.update(job_id, status="parsing", stage="parsing", progress=5, detail=None)
         if doc_type == "pdf":
             def _on_page(i: int, n: int) -> None:
-                state.update(doc_id, progress=5 + int(i / max(n, 1) * 25), detail=f"pagina {i}/{n}")
+                if job.is_cancelled(job_id):
+                    raise RuntimeError("Ingestion is geannuleerd door de gebruiker.")
+                job.update(job_id, progress=5 + int(i / max(n, 1) * 25), detail=f"pagina {i}/{n}")
 
             markdown = extract_markdown(src, source_name=filename, title=title, language=language, on_page=_on_page)
-            state.update(doc_id, progress=30, detail="markdown klaar")
+            job.update(job_id, progress=30, detail="markdown klaar")
         elif doc_type == "image":
             markdown = build_image_markdown(src, source_name=filename, title=title, language=language)
-            state.update(doc_id, progress=30)
+            job.update(job_id, progress=30)
         elif doc_type == "text":
             markdown = build_text_markdown(src, source_name=filename, title=title, language=language)
-            state.update(doc_id, progress=30)
+            job.update(job_id, progress=30)
         # (pdf/image/text: parsing 5–30)
         elif doc_type == "audio":
             work_dir.mkdir(parents=True, exist_ok=True)
             wav = extract_audio_16k(src, work_dir / "audio.wav")
-            state.update(doc_id, status="transcribing", stage="transcribing", progress=15, detail="transcriptie…")
-            segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 15, 40)
-            state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
+            job.update(job_id, status="transcribing", stage="transcribing", progress=15, detail="transcriptie…")
+            segments = _transcribe_long_wav(wav, language, work_dir, job_id, 15, 40)
+            job.update(job_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
             meta = {"title": title, "source": filename, "duration_s": _duration_s(src), "language": language}
             markdown = build_audio_markdown(meta, segments)
         elif doc_type == "video":
@@ -451,27 +508,27 @@ def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) 
             if not info["has_video"]:
                 # audio-only "video" → the audio pipeline (§5.5)
                 wav = extract_audio_16k(src, work_dir / "audio.wav")
-                state.update(doc_id, status="transcribing", stage="transcribing", progress=15, detail="transcriptie…")
-                segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 15, 40)
-                state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
+                job.update(job_id, status="transcribing", stage="transcribing", progress=15, detail="transcriptie…")
+                segments = _transcribe_long_wav(wav, language, work_dir, job_id, 15, 40)
+                job.update(job_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
                 markdown = build_audio_markdown(meta, segments)
                 note = "geen beeldspoor gevonden — verwerkt als audio"
             elif not info["has_audio"]:
                 # visual-only video (§5.5)
                 scenes = build_scenes(src, float(env.video_scene_threshold), duration_s)
-                state.update(doc_id, status="describing", stage="describing", progress=20, detail=f"scènes: 0/{len(scenes)}")
-                scenes_desc = _describe_scenes(scenes, src, work_dir, doc_id, 20, 70, info.get("width"))
+                job.update(job_id, status="describing", stage="describing", progress=20, detail=f"scènes: 0/{len(scenes)}")
+                scenes_desc = _describe_scenes(scenes, src, work_dir, job_id, 20, 70, info.get("width"))
                 markdown = build_video_markdown(meta, scenes_desc, [], int(env.video_window_s))
                 note = "geen audiotrack gevonden"
             else:
                 # dual pipeline: audio first (its segments are needed for the merge)
                 wav = extract_audio_16k(src, work_dir / "audio.wav")
                 scenes = build_scenes(src, float(env.video_scene_threshold), duration_s)
-                state.update(doc_id, status="transcribing", stage="transcribing", progress=20, detail="transcriptie…")
-                segments = _transcribe_long_wav(wav, language, work_dir, doc_id, 20, 40)
-                state.update(doc_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
-                state.update(doc_id, status="describing", stage="describing", progress=40, detail=f"scènes: 0/{len(scenes)}")
-                scenes_desc = _describe_scenes(scenes, src, work_dir, doc_id, 40, 70, info.get("width"))
+                job.update(job_id, status="transcribing", stage="transcribing", progress=20, detail="transcriptie…")
+                segments = _transcribe_long_wav(wav, language, work_dir, job_id, 20, 40)
+                job.update(job_id, progress=40, detail=f"transcriptie klaar ({len(segments)} segmenten)")
+                job.update(job_id, status="describing", stage="describing", progress=40, detail=f"scènes: 0/{len(scenes)}")
+                scenes_desc = _describe_scenes(scenes, src, work_dir, job_id, 40, 70, info.get("width"))
                 markdown = build_video_markdown(meta, scenes_desc, segments, int(env.video_window_s))
         else:
             raise RuntimeError(f"Onbekend type: {doc_type}")
@@ -480,25 +537,32 @@ def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) 
 
         # ── merging (video only) ──
         if doc_type == "video":
-            state.update(doc_id, status="merging", stage="merging", progress=70, detail=note or "markdown klaar")
+            job.update(job_id, status="merging", stage="merging", progress=70, detail=note or "markdown klaar")
 
         # ── chunking ──
-        state.update(doc_id, status="chunking", stage="chunking", progress=_chunking_start(doc_type), detail=note or "markdown klaar")
-        chunks = chunk_markdown(markdown, doc_id)
+        job.update(job_id, status="chunking", stage="chunking", progress=_chunking_start(doc_type), detail=note or "markdown klaar")
+        chunks = chunk_markdown(markdown, job_id)
         if not chunks:
             raise RuntimeError("Geen chunks kunnen worden gegenereerd uit de tekst.")
-        state.update(doc_id, progress=_chunking_end(doc_type), detail=f"{len(chunks)} chunks")
+        job.update(job_id, progress=_chunking_end(doc_type), detail=f"{len(chunks)} chunks")
 
         # ── embedding ──
-        state.update(doc_id, status="embedding", stage="embedding", progress=_embedding_start(doc_type))
+        job.update(job_id, status="embedding", stage="embedding", progress=_embedding_start(doc_type))
         total = len(chunks)
 
         def _progress(done: int, n: int) -> None:
-            state.update(doc_id, progress=_embedding_start(doc_type) + int(done / max(n, 1) * (_embedding_end(doc_type) - _embedding_start(doc_type))))
+            if job.is_cancelled(job_id):
+                raise RuntimeError("Ingestion is geannuleerd door de gebruiker.")
+            job.update(job_id, progress=_embedding_start(doc_type) + int(done / max(n, 1) * (_embedding_end(doc_type) - _embedding_start(doc_type))))
 
         vectors = embed([c.chunk_markdown for c in chunks], on_progress=_progress)
 
-        # ── stored ──
+        # ── isolated commit (v3 job transaction) ──
+        # Store in isolation collection — not yet visible to search.
+        # If cancelled here, we discard before commit.
+        if job.is_cancelled(job_id):
+            raise RuntimeError("Ingestion is geannuleerd door de gebruiker.")
+
         payload_chunks = [
             {
                 "chunk_id": c.chunk_id,
@@ -514,24 +578,57 @@ def _ingest(doc_id: str, filename: str, doc_type: str, language: str, ext: str) 
             }
             for c in chunks
         ]
-        store.upsert_chunks(doc_id, payload_chunks, vectors)
-        state.update(
-            doc_id,
+        store.upsert_isolated(job_id, payload_chunks, vectors)
+
+        # Now commit atomically to the main collection.
+        # This is the ONLY path by which chunks reach the corpus.
+        stored_count = store.commit_isolated(job_id)
+
+        job.update(
+            job_id,
             status="stored",
             stage="stored",
             progress=100,
-            chunks=len(chunks),
+            chunks=stored_count,
             error=None,
             detail=note or "Opgeslagen",
         )
+        job.store_success(job_id, stored_count)
+
         # cleanup work dir on success
         if work_dir.exists():
             shutil.rmtree(work_dir, ignore_errors=True)
+    except RuntimeError as e:
+        msg = str(e)
+        if "geannuleerd" in msg:
+            # Job was cancelled — discard isolated chunks and mark as cancelled
+            store.discard_isolated(job_id)
+            job.update(
+                job_id,
+                status="cancelled",
+                stage="cancelled",
+                progress=0,
+                detail="Geannuleerd",
+            )
+        else:
+            # Genuine error
+            store.discard_isolated(job_id)
+            job.update(
+                job_id,
+                status="error",
+                stage="error",
+                progress=0,
+                error=msg,
+            )
+            job.store_error(job_id, msg)
     except Exception as e:
-        state.update(
-            doc_id,
+        # Catch-all: discard isolated chunks on any unexpected error
+        store.discard_isolated(job_id)
+        job.update(
+            job_id,
             status="error",
             stage="error",
             progress=0,
             error=str(e),
         )
+        job.store_error(job_id, str(e))
