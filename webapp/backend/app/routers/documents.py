@@ -326,6 +326,10 @@ def delete_document(job_id: str):
     work = d / f"{job_id}_work"
     if work.exists():
         shutil.rmtree(work, ignore_errors=True)
+    # remove the translated-files copy if present
+    translated_file = d / "translated-files" / f"{entry['filename'].stem.replace('.', '_')}.md"
+    if translated_file.exists():
+        translated_file.unlink()
     job.remove(job_id)
     return {"ok": True, "job_id": job_id}
 
@@ -534,6 +538,12 @@ def _ingest(job_id: str, filename: str, doc_type: str, language: str, ext: str) 
             raise RuntimeError(f"Onbekend type: {doc_type}")
 
         md_path.write_text(markdown, encoding="utf-8")
+
+        # ── also save a copy in translated-files/ (replaced on each re-upload) ──
+        _translated_dir = _uploads_dir() / "translated-files"
+        _translated_dir.mkdir(exist_ok=True)
+        translated_name = Path(filename).stem.replace(".", "_")
+        (_translated_dir / f"{translated_name}.md").write_text(markdown, encoding="utf-8")
 
         # ── merging (video only) ──
         if doc_type == "video":
