@@ -19,6 +19,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from .. import job, store
+from ..pipeline import dataset
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -59,7 +60,8 @@ def remove_job(job_id: str):
     the markdown file, the work directory, and all Qdrant data (both main and
     isolation collections).
     """
-    if not job.get(job_id):
+    entry = job.get(job_id)
+    if not entry:
         raise HTTPException(status_code=404, detail="Taak niet gevonden.")
 
     # Clean up Qdrant (both main and isolation collections)
@@ -69,6 +71,9 @@ def remove_job(job_id: str):
         raise HTTPException(
             status_code=500, detail=f"Vectoren konden niet worden verwijderd: {e}"
         ) from e
+
+    # Remove the translated-markdown dataset copy if present
+    dataset.remove_markdown_copy(entry)
 
     # Remove the job from the manifest
     job.remove(job_id)

@@ -44,6 +44,7 @@ See `PLAN_WEBAPP_V2.md` (v2 spec + execution log), `PLAN_WEBAPP_V1.md` (v1 spec)
 │  │ └──────────────┘              │ + FFmpeg (media) │   │qdrant │ │   │
 │  │      :80 (host: 8090)         │ vol: uploads/    │   └───────┘ │   │
 │  │                               │ vol: config/     │             │   │
+│  │                               │ vol: data/       │             │   │
 │  └───────────────────────────────┼──────────────────┘             │   │
 │                                  │ OpenAI-compatible HTTP         │   │
 │            (IP:port — .env defaults or the app's Settings tab)    │   │
@@ -60,6 +61,13 @@ file (`# title` + `source:`/`type:`/`duration:`/`pages:`/`language:` header bloc
 sections for PDF/image/text, or `## [hh:mm:ss – hh:mm:ss]` time blocks for video/audio) before
 chunking; from chunking onward the system deals with Markdown only. The Markdown is stored on the
 uploads volume as `{doc_id}.md` for inspection.
+
+**Dataset copies are saved on the host.** Right after conversion — and before chunking — the
+*complete* Markdown of every ingested file is written to `webapp/data/<hh-mm_dd-mm-yy>/<original
+filename>.md` (a bind mount of the backend container's `/data/translated`; the timestamp folder is
+Dutch local time). One file per ingestion, the pre-chunking "feature" side of the supervised
+classification dataset; the job manifest records the relative path as `markdown_file`
+(`GET /api/documents`), and deleting a job removes the file again.
 
 **The video dual pipeline** (the core of v2):
 
@@ -175,7 +183,8 @@ docker compose up -d --build
   `http://<this-machine's-LAN-IP>:8090` (0.0.0.0 binding) — and
   `http://<this-machine's-LAN-IP>:6333/dashboard` for the Qdrant dashboard.
 - All data lives in Docker volumes: `uploads` (originals + extracted Markdown + manifest),
-  `config` (settings.json), `qdrant_storage` (vectors). Restart-safe:
+  `config` (settings.json), `qdrant_storage` (vectors); the translated-Markdown dataset store is
+  a **bind mount**: `webapp/data/` (host) → `/data/translated` (container). Restart-safe:
   `docker compose down && up -d` keeps everything (Qdrant persistence).
 
 ## 4. Configure the app
@@ -291,6 +300,10 @@ curl http://localhost:6333/collections
   immediately.
 - **Originals kept:** the uploaded file stays at `uploads/{doc_id}{ext}`, served back
   (`Content-Disposition: inline`) so results always link to the source document.
+- **Dataset copies:** the full pre-chunking Markdown of every ingested file is written to
+  `webapp/data/<hh-mm_dd-mm-yy>/<original filename>.md` (host-visible bind mount of
+  `/data/translated`; timestamp folder in `TRANSLATED_TZ`, default Europe/Amsterdam) and recorded
+  in the job manifest as `markdown_file`; deleting a job removes the copy again.
 
 ## 9. Project layout
 
@@ -301,6 +314,7 @@ curl http://localhost:6333/collections
 ├── PLAN_WEBAPP_V1.md          ← v1 specification & execution log
 ├── docker-compose.yml         ← frontend + backend + qdrant (0.0.0.0:8090, 0.0.0.0:6333)
 ├── .env.example               ← copy to .env to override defaults
+├── data/                      ← translated-Markdown dataset (bind mount → /data/translated; gitignored)
 ├── docs/KICMPI_STYLE_GUIDE.md ← branding (colors, fonts, components)
 ├── model-servers/             ← copy to the MODEL system (scripts + MODELS.md)
 ├── frontend/                  ← React + Vite + Tailwind → nginx
@@ -315,6 +329,7 @@ curl http://localhost:6333/collections
         ├── pipeline/  media.py · vlm.py · asr.py · prompts.py · merge.py
         │            pdf.py (vision-only) · image.py · text.py
         │            chunking.py · embedding.py (real + mock) · summary.py
+        │            dataset.py (translated-Markdown dataset copies)
         └── routers/   documents.py · search.py · status.py (+ /probe) · settings.py
 ```
 

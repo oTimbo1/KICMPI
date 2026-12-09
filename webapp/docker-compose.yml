@@ -61,6 +61,13 @@ services:
       UPLOAD_MAX_MB_TEXT: ${UPLOAD_MAX_MB_TEXT:-25}
       UPLOADS_DIR: /data/uploads
       CONFIG_DIR: /data/config
+      # Translated-markdown dataset store — bind-mounted to webapp/data/ on
+      # the host (see volumes below). Every ingested file's full KicMPi
+      # Markdown (pre-chunking) is saved as
+      # data/<hh-mm_dd-mm-yy>/<original filename>.md — the feature side of
+      # the supervised classification dataset.
+      TRANSLATED_DIR: ${TRANSLATED_DIR:-/data/translated}
+      TRANSLATED_TZ: ${TRANSLATED_TZ:-Europe/Amsterdam}
     # Lets the app reach models running on the HOST (same machine) via
     # http://host.docker.internal:<port> — the normal case is a plain LAN IP.
     extra_hosts:
@@ -68,6 +75,9 @@ services:
     volumes:
       - uploads:/data/uploads
       - config:/data/config
+      # Bind mount (not a named volume) so the translated-Markdown dataset
+      # files are directly visible on the host under webapp/data/ (gitignored).
+      - ./data:/data/translated
     depends_on:
       qdrant:
         condition: service_healthy
