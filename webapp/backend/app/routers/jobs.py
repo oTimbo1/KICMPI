@@ -19,7 +19,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from .. import job, store
-from ..pipeline import dataset
+from .documents import remove_doc_files
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -72,8 +72,8 @@ def remove_job(job_id: str):
             status_code=500, detail=f"Vectoren konden niet worden verwijderd: {e}"
         ) from e
 
-    # Remove the translated-markdown dataset copy if present
-    dataset.remove_markdown_copy(entry)
+    # Remove the files kept on disk (original, translated Markdown, work dir)
+    remove_doc_files(job_id, entry)
 
     # Remove the job from the manifest
     job.remove(job_id)

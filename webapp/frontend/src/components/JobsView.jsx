@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import JobProgress from './JobProgress.jsx'
+import MarkdownOverlay, { markdownNameOf } from './MarkdownOverlay.jsx'
 import { cancelJob, deleteJob, listJobs, uploadDocument } from '../api/client.js'
 
 // Active statuses: still processing → keep polling.
@@ -34,6 +35,7 @@ export default function JobsView() {
   const [language, setLanguage] = useState('nl')
   const [canceling, setCanceling] = useState(null) // job_id being cancelled
   const [deleting, setDeleting] = useState(null) // job_id being deleted
+  const [markdownJob, setMarkdownJob] = useState(null) // job whose markdown overlay is open
   const [filter, setFilter] = useState('all') // all | active | completed
   const inputRef = useRef(null)
 
@@ -262,6 +264,16 @@ export default function JobsView() {
                       >
                         {j.filename}
                       </a>
+                      {j.status === 'stored' && (
+                        <button
+                          type="button"
+                          onClick={() => setMarkdownJob(j)}
+                          title="Bekijk en download de vertaalde markdown"
+                          className="mt-1 block max-w-full truncate text-left text-xs font-medium text-kicmpi-muted underline-offset-2 hover:text-kicmpi-blue hover:underline"
+                        >
+                          {markdownNameOf(j.filename)}
+                        </button>
+                      )}
                       {ACTIVE_STATUSES.includes(j.status) && (
                         <JobProgress job={j} />
                       )}
@@ -326,6 +338,10 @@ export default function JobsView() {
           </div>
         )}
       </section>
+
+      {markdownJob && (
+        <MarkdownOverlay job={markdownJob} onClose={() => setMarkdownJob(null)} />
+      )}
     </div>
   )
 }

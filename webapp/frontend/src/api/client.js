@@ -45,6 +45,30 @@ export const uploadDocument = (file, language = 'nl') => {
 export const cancelDocument = (id) => request(`/documents/${id}/cancel`, { method: 'POST' })
 export const deleteDocument = (id) => request(`/documents/${id}`, { method: 'DELETE' })
 
+// Translated Markdown of a document — the full pre-chunking KicMPi-format
+// content (the dataset 'feature' file). Served as an attachment named after
+// the original file; the overlay fetches the raw text, the download button
+// uses the URL directly.
+export const markdownUrl = (id) => `${BASE}/documents/${id}/markdown`
+export const getMarkdownText = async (id) => {
+  let res
+  try {
+    res = await fetch(markdownUrl(id))
+  } catch {
+    throw new Error('Backend niet bereikbaar (is de app gestart?)')
+  }
+  if (!res.ok) {
+    let detail = null
+    try {
+      detail = (await res.json()).detail
+    } catch {
+      /* non-JSON response */
+    }
+    throw new Error(typeof detail === 'string' ? detail : `Fout ${res.status}`)
+  }
+  return res.text()
+}
+
 export const listJobs = () => request('/jobs')
 export const cancelJob = (id) => request(`/jobs/${id}/cancel`, { method: 'POST' })
 export const deleteJob = (id) => request(`/jobs/${id}`, { method: 'DELETE' })

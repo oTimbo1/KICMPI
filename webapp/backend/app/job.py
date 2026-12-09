@@ -114,9 +114,6 @@ def _job_entry(
         "chunks": 0,
         "error": None,
         "cancelled": False,
-        # Relative path of the translated-markdown dataset copy under
-        # TRANSLATED_DIR (set once the Markdown conversion is complete).
-        "markdown_file": None,
     }
 
 

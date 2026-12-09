@@ -84,16 +84,6 @@ class EnvDefaults(BaseSettings):
     uploads_dir: str = "/data/uploads"
     config_dir: str = "/data/config"
 
-    # ── translated-markdown dataset store ─────────────────────────────────
-    # Every ingested file's full KicMPi Markdown (pre-chunking) is saved here
-    # as {translated_dir}/{hh-mm_dd-mm-yy}/{original filename}.md — in Docker
-    # this path is bind-mounted to webapp/data/ on the host (see
-    # docker-compose.yml), making the files the feature side of the
-    # supervised classification dataset.
-    translated_dir: str = "/data/translated"
-    # Timezone used for the per-ingest timestamp folder name.
-    translated_tz: str = "Europe/Amsterdam"
-
 
 env = EnvDefaults()
 

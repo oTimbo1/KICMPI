@@ -30,9 +30,6 @@ class JobOut(DocumentOut):
     ext: str = ".pdf"
     cancelled: bool = False
     created_at: str = ""
-    # Relative path (under TRANSLATED_DIR / webapp/data/) of this document's
-    # full translated Markdown dataset copy, e.g. "16-45_09-12-26/report.md".
-    markdown_file: Optional[str] = None
 
 
 class UploadOut(BaseModel):
