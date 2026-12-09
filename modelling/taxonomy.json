@@ -1,0 +1,20 @@
+{
+  "kennisgebied": {
+    "Flens & lekdichtheid": "Flensverbindingen, pakkingen, boutverbindingen, afdichting, lekkages, LDAR en gasdetectie",
+    "Industrieel reinigen": "Industriële reiniging, hogedrukreiniging en chemische reiniging",
+    "Inspectie & NDT": "Technische inspectie, niet-destructief en ultrasoon onderzoek, drones, UAV en inspecties op afstand",
+    "Asset Integrity & Corrosie": "Integriteit, betrouwbaarheid, levensduur van installaties, corrosie, roest, coatings, isolatie, ook bij schepen, offshore en zoutwater",
+    "Smart Maintenance & Monitoring": "Slim en predictive maintenance, digitalisering, conditiebewaking, trillingsmetingen, sensoren, IoT en meettechniek",
+    "Onderhoudsmanagement": "Onderhoudsstrategie, onderhoudsplanning, onderhoudsprocessen, turnarounds en shutdowns",
+    "Robotica & Automatisering": "Industriële robots, cobots, inspectierobots, slimme gereedschappen en automatisering",
+    "AI & Data": "Artificial intelligence, machine learning, data science en data-analyse",
+    "Veiligheid": "Industriële veiligheid, ATEX, SIL, functionele veiligheid, brandbeveiliging en werken op hoogte",
+    "Regelgeving": "Wetgeving, normen, compliance, CSRD, GACS en Arbobesluit",
+    "Energie & Milieu": "Waterstof, energietransitie, energiebesparing, verduurzaming, waterkwaliteit en milieutechnologie",
+    "Circulair onderhoud": "Circulaire economie, hergebruik, recycling en duurzaam onderhoud",
+    "Machines & Installaties": "Roterende machines, pompen, lagers, smering, elektrotechniek, hoogspanning, instrumentatie, regelkleppen en lassen",
+    "Civiele werken": "Civiele techniek, graafwerkzaamheden en infrastructuur",
+    "Vakmanschap": "Technisch personeel, opleidingen, vaardigheden en arbeidsmarkt",
+    "Innovatie & Testen": "ITV, Maintenance Value Park Terneuzen, testcentrum, fieldlab, praktijkonderzoek en samenwerking"
+  }
+}
