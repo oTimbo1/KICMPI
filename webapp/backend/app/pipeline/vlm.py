@@ -3,7 +3,7 @@
 Protocol client, not "the Qwen3-VL client" (C6): takes the base URL + model
 name from the effective settings, POSTs a base64 data URL, retries twice on
 transport errors, and raises a typed :class:`VisionError` that the ingestion
-orchestrator turns into the Dutch manifest message (PLAN §5.1 / §5.5).
+orchestrator turns into the Dutch manifest message.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import time
 import httpx
 
 from ..config import settings
+from .sanitize import sanitize_page_output
 
 
 class VisionError(RuntimeError):
@@ -37,11 +38,13 @@ def _timeout() -> float:
 
 def _strip_outer_fence(text: str) -> str:
     """The VLM often wraps its whole output in a single ```markdown fence —
-    strip it (deterministic formatting normalization, not a model special-case)."""
+    strip it (deterministic formatting normalization, not a model special-case).
+    Handles 3+ backtick wrappers (````markdown occurs when the page itself
+    contains code blocks); the closing fence must match the opening width."""
     t = text.strip()
-    m = re.match(r"^```(?:markdown|md|text)?[^\S\n]*\n(.*?)\n```$", t, re.DOTALL)
+    m = re.match(r"^(`{3,})(?:markdown|md|text)?[^\S\n]*\n(.*?)\n\1$", t, re.DOTALL)
     if m:
-        return m.group(1).strip()
+        return m.group(2).strip()
     return t
 
 
@@ -72,7 +75,7 @@ def describe_image(image_bytes: bytes, mime: str, prompt: str) -> str:
     }
 
     last_err: Exception | None = None
-    for attempt in range(3):  # initial try + 2 retries (PLAN §4.5)
+    for attempt in range(3):  # initial try + 2 retries
         try:
             with httpx.Client(timeout=_timeout()) as http:
                 resp = http.post(f"{base}/v1/chat/completions", json=body)
@@ -84,7 +87,10 @@ def describe_image(image_bytes: bytes, mime: str, prompt: str) -> str:
                     raise VisionError("Het visie-model gaf een onverwacht antwoord.") from e
                 if not text:
                     raise VisionError("Het visie-model gaf een leeg antwoord.")
-                return _strip_outer_fence(text)
+                # deterministic output cleaning (loop cut, fabricated image
+                # embeds, HTML comments, meta-noise, fence balance) — see
+                # sanitize.py for what and why
+                return sanitize_page_output(_strip_outer_fence(text))
             # non-200: do not retry on client errors (4xx) — retrying won't help
             if 400 <= resp.status_code < 500:
                 raise VisionError(

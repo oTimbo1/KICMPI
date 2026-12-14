@@ -9,12 +9,18 @@
 #   Endpoint: http://<this-system-ip>:8084
 #   Port:     8084 (8082 runs the same weights in a text-only summary role)
 #
+# Sampling note: the scripts run with --repeat-penalty 1.05 (mild) to blunt
+# degeneration loops on dense pages (observed with the penalty off). The web
+# app also cuts loops deterministically (pipeline/sanitize.py) — this is the
+# first line of defence. Tune via REPEAT_PENALTY if needed.
+#
 cd "$(dirname "$0")"
 
 LLAMA_SERVER="${LLAMA_SERVER:-./llama.cpp/build/bin/llama-server}"
 MODEL="${MODEL:-/path/to/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf}"                 # ← adjust
 MMPROJ="${MMPROJ:-/path/to/Qwen3-VL-8B-Instruct-GGUF/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf}"       # ← adjust
 PORT=8084
+REPEAT_PENALTY="${REPEAT_PENALTY:-1.05}"
 
 while true; do
     echo
@@ -35,6 +41,7 @@ while true; do
       --n-gpu-layers all \
       --parallel 1 \
       --port "$PORT" \
+      --repeat-penalty "$REPEAT_PENALTY" \
       --ubatch-size 512 \
       --verbosity 2
 

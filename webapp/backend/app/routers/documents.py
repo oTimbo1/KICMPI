@@ -1,11 +1,11 @@
 """Documents & Jobs: upload, list, get, cancel, delete, original-file download + background
-ingestion (PLAN v2 §5.4).
+ingestion.
 
-Upload pipeline per type (v2):
+Upload pipeline per type:
     validate (extension + magic bytes + ffprobe for media) → save to volume
     → job entry (type + language) → background ingestion (P2+ converters)
 
-Per-type upload limits (v2 §4.6): PDF 100 MB · image 100 MB · audio 512 MB ·
+Per-type upload limits: PDF 100 MB · image 100 MB · audio 512 MB ·
 video 5120 MB · text 25 MB. Oversize → 413, unknown/invalid type → 415, both
 with Dutch messages.
 
@@ -392,6 +392,51 @@ def cancel_document(job_id: str):
         return {"ok": True, "job_id": job_id, "status": "cancelling"}
 
     return {"ok": True, "job_id": job_id, "status": entry["status"], "message": "Taak is al gestopt"}
+
+
+@router.post("/{job_id}/reprocess", response_model=dict)
+def reprocess_document(job_id: str):
+    """Re-run the full ingestion of a job from its stored original file.
+
+    Used after pipeline changes (converter prompts, sanitizers, chunking) to
+    refresh the corpus in place — the job keeps its id, filename and creation
+    time; its previous vectors are removed first and the Markdown is rewritten
+    by the current pipeline. Only allowed on terminal jobs (stored/error/
+    cancelled) whose original is still on the volume.
+    """
+    entry = job.get(job_id)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Document niet gevonden.")
+
+    if entry.get("status") in ("queued", "running", "cancelling"):
+        raise HTTPException(
+            status_code=409, detail="Deze taak is momenteel bezig — probeer het later opnieuw."
+        )
+
+    ext = entry.get("ext", ".pdf")
+    src = _uploads_dir() / f"{job_id}{ext}"
+    if not src.exists():
+        raise HTTPException(
+            status_code=410, detail="Het originele bestand is niet (meer) beschikbaar."
+        )
+
+    # Remove the previous run's vectors (main + any leftover isolation
+    # collection) before re-running, so stale chunks can't survive a shorter
+    # re-conversion.
+    try:
+        store.delete_by_doc(job_id)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Vectors konden niet worden verwijderd: {e}"
+        ) from e
+
+    job.reset_for_reprocess(job_id)
+    threading.Thread(
+        target=_ingest,
+        args=(job_id, entry["filename"], entry["type"], entry.get("language", "nl"), ext),
+        daemon=True,
+    ).start()
+    return {"ok": True, "job_id": job_id, "status": "queued"}
 
 
 @router.delete("/{job_id}", response_model=dict)

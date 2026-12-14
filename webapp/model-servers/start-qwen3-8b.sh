@@ -17,6 +17,7 @@ LLAMA_SERVER="${LLAMA_SERVER:-./llama.cpp/build/bin/llama-server}"
 # (suggested layout: see MODELS.md §3).
 MODEL="${MODEL:-/path/to/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf}"   # ← adjust
 PORT=8082
+REPEAT_PENALTY="${REPEAT_PENALTY:-1.05}"   # mild; blunts degeneration loops (see start-qwen3-vl.sh)
 
 while true; do
     echo
@@ -35,6 +36,7 @@ while true; do
       --n-gpu-layers all \
       --parallel 1 \
       --port "$PORT" \
+      --repeat-penalty "$REPEAT_PENALTY" \
       --ubatch-size 512 \
       --verbosity 2
 

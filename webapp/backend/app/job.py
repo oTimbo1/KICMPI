@@ -201,6 +201,26 @@ def store_success(job_id: str, chunks: int) -> None:
     _mark_terminal(job_id, "stored", chunks=chunks)
 
 
+def reset_for_reprocess(job_id: str) -> None:
+    """Reset a terminal job to ``queued`` so ingestion can be re-run from the
+    stored original (``POST /documents/{id}/reprocess``). Clears error/detail/
+    cancelled — ``update()`` cannot, because it skips ``None`` values."""
+    with _job_lock:
+        jobs = _read()
+        if job_id not in jobs:
+            return
+        jobs[job_id].update({
+            "status": "queued",
+            "stage": "queued",
+            "progress": 0,
+            "chunks": 0,
+            "error": None,
+            "detail": None,
+            "cancelled": False,
+        })
+        _write(jobs)
+
+
 def store_error(job_id: str, error: str) -> None:
     """Mark a job as errored (terminal state)."""
     _mark_terminal(job_id, "error", error=error)
