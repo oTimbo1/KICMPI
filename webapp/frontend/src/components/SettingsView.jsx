@@ -11,7 +11,7 @@ const GROUPS = [
   {
     key: 'summary',
     title: 'Samenvatting model',
-    hint: 'Genereert de AI-samenvatting met bronvermelding (Qwen3-8B).',
+    hint: 'Genereert de AI-samenvatting met bronvermelding (Qwen3-VL-8B).',
   },
   {
     key: 'vlm',
@@ -125,7 +125,7 @@ export default function SettingsView({ onSaved }) {
         <input
           className="input-pill font-mono text-sm"
           value={form.qdrant_dashboard_url || ''}
-          placeholder="http://192.168.69.20:6333/dashboard"
+          placeholder="http://192.168.69.11:6333/dashboard"
           onChange={(e) => setField('qdrant_dashboard_url', e.target.value)}
         />
         {form.qdrant_dashboard_url && (
@@ -182,7 +182,7 @@ function EndpointCard({ group, form, setField, probing, probe, onTest }) {
       <input
         className="input-pill mb-3 font-mono text-sm"
         value={form[urlKey] || ''}
-        placeholder={`http://192.168.69.20:${group.key === 'embedding' ? '8081' : group.key === 'summary' ? '8082' : group.key === 'vlm' ? '8084' : '8083'}`}
+        placeholder={`http://192.168.69.11:${group.key === 'embedding' ? '8081' : group.key === 'summary' ? '8082' : group.key === 'vlm' ? '8084' : '8083'}`}
         onChange={(e) => setField(urlKey, e.target.value)}
       />
       <label className="mb-1 block text-xs font-semibold text-kicmpi-slate">Modelnaam</label>

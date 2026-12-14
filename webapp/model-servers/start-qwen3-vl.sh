@@ -5,16 +5,15 @@
 #             frames → Markdown (OCR + layout/figure descriptions), via
 #             POST /v1/chat/completions with image input (OpenAI-compatible)
 #   Source:   https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF
-#             (model Q4_K_M + mmproj Q8_0, f16 fallback)
+#             (model Q8_0 + mmproj Q8_0)
 #   Endpoint: http://<this-system-ip>:8084
-#   Needed:   v1 (NO — v1 uses the text-layer PDF path) / full pipeline (yes)
-#   Port:     8084 (8082 is used by the Qwen3-8B summary server)
+#   Port:     8084 (8082 runs the same weights in a text-only summary role)
 #
 cd "$(dirname "$0")"
 
 LLAMA_SERVER="${LLAMA_SERVER:-./llama.cpp/build/bin/llama-server}"
-MODEL="${MODEL:-/path/to/Qwen3-VL-8B-Instruct-GGUF/Qwen3-VL-8B-Instruct-Q4_K_M.gguf}"   # ← adjust
-MMPROJ="${MMPROJ:-/path/to/Qwen3-VL-8B-Instruct-GGUF/mmproj-Q8_0.gguf}"                 # ← adjust
+MODEL="${MODEL:-/path/to/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf}"                 # ← adjust
+MMPROJ="${MMPROJ:-/path/to/Qwen3-VL-8B-Instruct-GGUF/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf}"       # ← adjust
 PORT=8084
 
 while true; do

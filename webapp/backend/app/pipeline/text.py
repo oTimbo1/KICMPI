@@ -1,4 +1,4 @@
-"""Text (TXT/MD) → canonical Markdown (PLAN_WEBAPP_V2.md §3.1 / §4.2).
+"""Text (TXT/MD) → canonical Markdown.
 
 No model call: the header block + the file content verbatim. If the content
 has no canonical section structure of its own (``## Page N`` or ``## [ts – ts]``),

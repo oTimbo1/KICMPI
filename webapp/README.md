@@ -15,17 +15,16 @@ project report) and serves two purposes:
    such a knowledge assistant could work inside KicMPi's environment.
 
 It is therefore **not a one-off demo**: expect continuous, mostly data-science-driven iteration.
-See `PLAN_WEBAPP_V2.md` (v2 spec + execution log), `PLAN_WEBAPP_V1.md` (v1 spec),
-`docs/KICMPI_STYLE_GUIDE.md` (branding), and the project root's
-`TOOLING_SELECTION_AND_PIPELINE.md` + `SPRINT_PLAN.md` for the wider context.
+See `docs/KICMPI_STYLE_GUIDE.md` (branding), `model-servers/MODELS.md` (model-system side) and the
+project root's `TOOLING_SELECTION_AND_PIPELINE.md` + `SPRINT_PLAN.md` for the wider context.
 
 - **Language:** Dutch UI
 - **Stack:** React + Vite + Tailwind (served by nginx) · Python FastAPI · Qdrant — all in Docker
 - **Models run OUTSIDE the app** on the project's model system (same LAN): BGE-M3 (embeddings),
-  Qwen3-8B (summaries), Qwen3-VL-8B (vision), whisper-large-v3 (audio) — reached **only via
-  IP:port** over OpenAI-compatible endpoints, entered once in the app's **Settings tab**.
-  No model weights in the app, no GPU needed on the app host, **data never leaves our own
-  infrastructure** (AVG: an important requirement for KicMPi).
+  Qwen3-VL-8B (summaries **and** vision — the same weights serve both roles, on 8082/8084),
+  whisper-large-v3 (audio) — reached **only via IP:port** over OpenAI-compatible endpoints,
+  entered once in the app's **Settings tab**. No model weights in the app, no GPU needed on the
+  app host, **data never leaves our own infrastructure** (AVG: an important requirement for KicMPi).
 
 ---
 
@@ -50,8 +49,8 @@ See `PLAN_WEBAPP_V2.md` (v2 spec + execution log), `PLAN_WEBAPP_V1.md` (v1 spec)
 └──────────────────────────────────┼─────────────────────────────────┘
         ┌───────────────┬───────────────┬───────────────┬───────────┐
         ▼               ▼               ▼               ▼           │
-   BGE-M3 :8081   Qwen3-8B :8082  Qwen3-VL :8084  Whisper :8083      │
-        MODEL SYSTEM (192.168.69.20 — same LAN)                      │
+   BGE-M3 :8081   Qwen3-VL :8082  Qwen3-VL :8084  Whisper :8083      │
+        MODEL SYSTEM (192.168.69.11 — same LAN)                      │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
@@ -84,7 +83,7 @@ upload mp4
                ▼
         MERGE (deterministic) → canonical Markdown (one file)
                ▼
-   chunk → embed → Qdrant  (identical to v1)
+   chunk → embed → Qdrant
 ```
 
 Both lanes run **sequentially inside the job** (audio first — its segments are needed for the
@@ -153,15 +152,15 @@ and must **never** be used by the RAG system. RAG ports there: **8081** embeddin
 ## 2. Prerequisites
 
 1. **Docker** + the Compose plugin on the app host.
-2. **Model system** (LAN IP `192.168.69.20`) with the four model servers up — see
+2. **Model system** (LAN IP `192.168.69.11`) with the four model servers up — see
    `model-servers/` (startup scripts `start-bge-m3.sh` on **8081**, `start-qwen3-8b.sh` on
-   **8082**, `start-qwen3-vl.sh` on **8084**, `start-lemonade.sh` on **8083**, all bound
-   `0.0.0.0`). Quick check from the app host:
+   **8082** (Qwen3-VL weights, text-only summary role), `start-qwen3-vl.sh` on **8084**,
+   `start-lemonade.sh` on **8083**, all bound `0.0.0.0`). Quick check from the app host:
    ```bash
-   curl http://192.168.69.20:8081/v1/models   # BGE-M3  → "bge-m3"
-   curl http://192.168.69.20:8082/v1/models   # Qwen3-8B → "qwen3-8b"
-   curl http://192.168.69.20:8084/v1/models   # Qwen3-VL → "qwen3-vl-8b"
-   curl http://192.168.69.20:8083/v1/models   # Whisper → "Whisper-Large-v3"
+   curl http://192.168.69.11:8081/v1/models   # BGE-M3    → "bge-m3"
+   curl http://192.168.69.11:8082/v1/models   # summary   → "qwen3-8b"  (alias unchanged)
+   curl http://192.168.69.11:8084/v1/models   # vision    → "qwen3-vl-8b"
+   curl http://192.168.69.11:8083/v1/models   # Whisper   → "Whisper-Large-v3"
    ```
    (or one click per model in the app's Settings tab → **Test verbinding**)
 3. Host firewall: allow **inbound TCP 8090** (app) and, if you want dashboard access from other
@@ -185,7 +184,7 @@ docker compose up -d --build
 
 ## 4. Configure the app
 
-**Model endpoints** — defaults already point at `192.168.69.20:8081/8082/8084/8083`. If the
+**Model endpoints** — defaults already point at `192.168.69.11:8081/8082/8084/8083`. If the
 IP/port ever changes, do it **in the UI** (no file edits, no restart):
 
 1. Open **Instellingen**.
@@ -307,8 +306,6 @@ curl http://localhost:6333/collections
 ```
 .
 ├── README.md                  ← this file (project docs + operation runbook)
-├── PLAN_WEBAPP_V2.md          ← v2 specification, decisions & execution log
-├── PLAN_WEBAPP_V1.md          ← v1 specification & execution log
 ├── docker-compose.yml         ← frontend + backend + qdrant (0.0.0.0:8090, 0.0.0.0:6333)
 ├── .env.example               ← copy to .env to override defaults
 ├── docs/KICMPI_STYLE_GUIDE.md ← branding (colors, fonts, components)
@@ -330,12 +327,12 @@ curl http://localhost:6333/collections
 
 ## 10. Roadmap (next iterations)
 
-**→ See `docs/V2_NEXT_STEPS.md` for the handover document** (known issues, what is resolved,
-the remaining work).
-
-- **frame_0069 (owner)** — check the VLM terminal logs on `192.168.69.20` for the intermittent
-  hang and decide on a mitigation (see `docs/V2_NEXT_STEPS.md` §4.1).
+- **Ingestion robustness** (from the 28-document markdown quality evaluation): post-processing
+  sanitizer for VLM output (strip fabricated image embeds / HTML comments, detect repetition
+  loops), prompt guardrails against URL invention, and VLM sampling tuning (repetition penalty).
 - **Evaluation & tuning** (the core data-science work): evaluation set + metrics, retrieval
   quality experiments (chunk size/overlap, embedding model, top-k, hybrid/sparse retrieval),
   logged per CRISP-DM iteration for the report.
+- **Scene-threshold tuning** — 0.4 works for the benchmark video; a presentation may want a
+  higher threshold (0.5 → fewer, coarser scenes). Owner's call per footage type.
 - Web-content ingestion, metadata labelling, reranking, auth/access levels — as scope allows.

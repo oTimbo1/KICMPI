@@ -1,4 +1,4 @@
-"""Image → canonical Markdown (PLAN_WEBAPP_V2.md §3.1 / §4.2).
+"""Image → canonical Markdown.
 
 PIL opens the file (validity + EXIF orientation fix), re-encodes as PNG and
 sends it to the vision model; the result is one ``## Page 1`` section — the

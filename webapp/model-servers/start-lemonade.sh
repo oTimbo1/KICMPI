@@ -8,8 +8,6 @@
 #   Endpoint: http://<this-system-ip>:8083
 #             GET  /v1/models
 #             POST /v1/audio/transcriptions  (OpenAI-compatible, verbose_json)
-#   Needed:   full pipeline (yes) — the other three roles keep their
-#             llama.cpp start scripts; Lemonade only hosts the audio role.
 #
 # Usage:
 #   ./start-lemonade.sh           # start (idempotent — safe to re-run), then an
@@ -25,8 +23,8 @@
 #
 cd "$(dirname "$0")"
 
-# 🔒 Port policy (see MODELS.md / PLAN_WEBAPP_V2.md): port 8080 on this system
-# is RESERVED (pre-existing non-RAG service) — never use it. 8083 = audio.
+# 🔒 Port policy (see MODELS.md): port 8080 on this system is RESERVED
+# (pre-existing non-RAG service) — never use it. 8083 = audio.
 
 HOST_PORT=8083
 

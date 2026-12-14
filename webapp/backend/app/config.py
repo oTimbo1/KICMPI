@@ -1,6 +1,6 @@
 """App configuration: environment defaults + runtime overrides.
 
-Two layers (see PLAN_WEBAPP_V1.md §3.1 / §5.1):
+Two layers:
   1. **env defaults** — from the process environment (docker compose / .env).
   2. **runtime overrides** — set through the app's Settings tab, persisted to
      ``{CONFIG_DIR}/settings.json`` on the `config` Docker volume, effective
@@ -34,14 +34,14 @@ class EnvDefaults(BaseSettings):
     # see docker-compose.yml). Empty = the frontend derives it from the app's
     # own host + port 6333; set it here (or in the Settings tab) to override.
     qdrant_dashboard_url: str = ""
-    embedding_base_url: str = "http://192.168.69.20:8081"
+    embedding_base_url: str = "http://192.168.69.11:8081"
     embedding_model: str = "bge-m3"
     embed_dims: int = 1024
-    summary_base_url: str = "http://192.168.69.20:8082"
+    summary_base_url: str = "http://192.168.69.11:8082"
     summary_model: str = "qwen3-8b"
-    vlm_base_url: str = "http://192.168.69.20:8084"
+    vlm_base_url: str = "http://192.168.69.11:8084"
     vlm_model: str = "qwen3-vl-8b"
-    asr_base_url: str = "http://192.168.69.20:8083"
+    asr_base_url: str = "http://192.168.69.11:8083"
     asr_model: str = "Whisper-Large-v3"
 
     # behaviour
@@ -61,7 +61,7 @@ class EnvDefaults(BaseSettings):
     frame_width: int = 1920
     # PDF page render DPI (PyMuPDF)
     pdf_render_dpi: int = 150
-    # Fallback ASR language (per-upload dropdown overrides it, §6)
+    # Fallback ASR language (the per-upload dropdown overrides it)
     asr_lang: str = "nl"
     # Per-role HTTP timeouts (seconds)
     asr_timeout_s: int = 1800
@@ -70,10 +70,10 @@ class EnvDefaults(BaseSettings):
     # model-system load (e.g. 60/64 GB unified memory on the Strix Halo).
     # Normal answers are ~200–500 tokens; 2048 tokens at ~39 t/s ≈ 55 s,
     # comfortably inside the 120 s timeout. Never truncates a healthy
-    # response (see PLAN §12.3).
+    # response.
     vlm_max_tokens: int = 2048
 
-    # per-type upload limits (MB) — v1's single 25 MB limit is superseded (§4.6)
+    # per-type upload limits (MB)
     upload_max_mb_pdf: int = 100
     upload_max_mb_image: int = 100
     upload_max_mb_audio: int = 512

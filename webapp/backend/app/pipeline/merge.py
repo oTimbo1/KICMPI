@@ -1,4 +1,4 @@
-"""Merge: deterministic Markdown assembly (PLAN_WEBAPP_V2.md §4.2 / §4.4).
+"""Merge: deterministic Markdown assembly.
 
 Video (design model, 2026-11-24): the time-stamps are defined first — fixed
 windows of ``window_s`` seconds — and the video is cut into those pieces.

@@ -1,11 +1,13 @@
 #!/bin/bash
 #
-# Qwen3-8B summary server (llama.cpp) — KicMPi RAG project
+# Qwen3-VL-8B-Instruct summary server (llama.cpp, text-only role) — KicMPi RAG project
 #   Role:     generates the short grounded NL answer from retrieved Markdown chunks
-#             (Dutch, citations [source, page], abstains when chunks have no answer)
-#   Source:   https://huggingface.co/Qwen/Qwen3-8B-GGUF   (Q4_K_M recommended)
+#             (Dutch, citations [source, page], abstains when chunks have no answer).
+#             Runs the SAME Qwen3-VL-8B weights as the vision server on 8084, but
+#             text-only — no mmproj needed. The alias stays "qwen3-8b" (the app's
+#             configured summary model id).
+#   Source:   https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF   (Q8_0)
 #   Endpoint: http://<this-system-ip>:8082  →  POST /v1/chat/completions (OpenAI-compatible)
-#   Needed:   v1 (yes) / full pipeline (yes)
 #   Port:     8082 (8080 is reserved on the model system — see MODELS.md)
 #
 cd "$(dirname "$0")"
@@ -13,7 +15,7 @@ cd "$(dirname "$0")"
 LLAMA_SERVER="${LLAMA_SERVER:-./llama.cpp/build/bin/llama-server}"
 # GGUF path on THIS machine — set via env or adjust the default below
 # (suggested layout: see MODELS.md §3).
-MODEL="${MODEL:?MODEL not set — e.g. export MODEL=~/AI/models/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf (see MODELS.md §3)}"
+MODEL="${MODEL:-/path/to/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf}"   # ← adjust
 PORT=8082
 
 while true; do

@@ -1,4 +1,4 @@
-"""Versioned converter prompts (PLAN_WEBAPP_V2.md §5.1 / TOOLING_SELECTION §3.9).
+"""Versioned converter prompts (TOOLING_SELECTION_AND_PIPELINE.md §3.9).
 
 Converter prompts are fixed and versioned so ingestion is reproducible. The
 prompts are shared verbatim between the PDF vision path and the image path
