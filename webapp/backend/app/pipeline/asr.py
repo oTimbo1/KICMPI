@@ -60,7 +60,7 @@ def transcribe(wav_path: Path | str, lang: str) -> list[Segment]:
         raise AudioError("Het audiobestand is niet beschikbaar.")
 
     last_err: Exception | None = None
-    for attempt in range(3):  # initial try + 2 retries (PLAN §4.5)
+    for attempt in range(3):  # initial try + 2 retries
         try:
             with open(wav_path, "rb") as f:
                 resp = httpx.post(

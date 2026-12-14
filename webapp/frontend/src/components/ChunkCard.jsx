@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-// Retrieved chunk card (PLAN v1.1 + v2): the header row is always visible —
+// Retrieved chunk card: the header row is always visible —
 // expand toggle, rank, score bar, page chip (pdf/image) or time chip
 // (video/audio), a small type badge and the source file. The source file is
 // clickable: it opens the ORIGINAL uploaded file (served by

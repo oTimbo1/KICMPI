@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getSettings, probeUrl, saveSettings } from '../api/client.js'
 
-// Four endpoint groups — all active in v2 (PLAN §6 View 3).
+// Four endpoint groups — all active.
 const GROUPS = [
   {
     key: 'embedding',

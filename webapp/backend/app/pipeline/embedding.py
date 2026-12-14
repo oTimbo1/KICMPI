@@ -3,7 +3,7 @@ or a deterministic mock embedder (``EMBED_MOCK=1``) as an offline development fa
 
 The endpoint URL/model come from the effective settings (Settings tab
 overrides env), so changes are effective immediately — every call re-reads
-them. Batches of 16 texts per request (PLAN §5.4 step 4).
+them. Batches of 16 texts per request.
 
 **Adaptive size handling:** llama.cpp rejects a single input longer than its
 physical batch (512 tokens on the model system as of 2026-11-03) with
@@ -49,7 +49,7 @@ def _mock_vector(text: str) -> list[float]:
     """Deterministic hashed bag-of-words (L2-normalised) at EMBED_DIMS.
 
     Retrieval degrades to keyword-ish matching — fine for a labelled
-    demo fallback, never the deliverable (PLAN §3.1 / §11).
+    demo fallback, never the deliverable.
     """
     dims = int(settings.get("embed_dims"))
     vec = [0.0] * dims

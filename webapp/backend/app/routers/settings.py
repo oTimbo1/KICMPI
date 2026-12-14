@@ -1,4 +1,4 @@
-"""Settings: model endpoints in the UI (PLAN §3.1 / §5.1 / View 3).
+"""Settings: model endpoints in the UI.
 
 ``GET  /settings`` — current effective settings (overrides on top of env).
 ``PUT  /settings`` — partial update; persisted to ``settings.json`` on the
