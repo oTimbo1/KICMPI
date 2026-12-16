@@ -1,9 +1,10 @@
 #!/bin/bash
 #
-# Qwen3-VL-8B-Instruct vision server (llama.cpp + mmproj) — KicMPi RAG project
+# Visual-to-text server (llama.cpp + mmproj) — KicMPi RAG project
 #   Role:     image-to-text converter of the full pipeline: PDF pages + sampled video
 #             frames → Markdown (OCR + layout/figure descriptions), via
 #             POST /v1/chat/completions with image input (OpenAI-compatible)
+#   Alias:    "visual-to-text" — the model id the web app sends (Settings tab / .env)
 #   Source:   https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF
 #             (model Q8_0 + mmproj Q8_0)
 #   Endpoint: http://<this-system-ip>:8084
@@ -24,10 +25,10 @@ REPEAT_PENALTY="${REPEAT_PENALTY:-1.05}"
 
 while true; do
     echo
-    echo "Starting Qwen3-VL-8B vision server on 0.0.0.0:${PORT} ..."
+    echo "Starting visual-to-text server on 0.0.0.0:${PORT} ..."
 
     "$LLAMA_SERVER" \
-      --alias "qwen3-vl-8b" \
+      --alias "visual-to-text" \
       --batch-size 512 \
       --cache-type-k q8_0 \
       --cache-type-v q8_0 \
@@ -46,7 +47,7 @@ while true; do
       --verbosity 2
 
     echo
-    echo "Qwen3-VL server stopped or crashed."
+    echo "Visual-to-text server stopped or crashed."
 
     read -t 5 -p "Terminate script entirely? (y/N): " choice
     choice=${choice:-n}

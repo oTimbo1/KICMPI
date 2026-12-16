@@ -6,12 +6,12 @@ const GROUPS = [
   {
     key: 'embedding',
     title: 'Embedding model',
-    hint: 'Zet tekst-chunks en zoekopdrachten om in vectoren (BGE-M3).',
+    hint: 'Zet tekst-chunks en zoekopdrachten om in vectoren.',
   },
   {
     key: 'summary',
     title: 'Samenvatting model',
-    hint: 'Genereert de AI-samenvatting met bronvermelding (Qwen3-VL-8B).',
+    hint: 'Genereert de AI-samenvatting met bronvermelding.',
   },
   {
     key: 'vlm',
@@ -189,7 +189,7 @@ function EndpointCard({ group, form, setField, probing, probe, onTest }) {
       <input
         className="input-pill mb-3 text-sm"
         value={form[modelKey] || ''}
-        placeholder={group.key === 'embedding' ? 'bge-m3' : group.key === 'summary' ? 'qwen3-8b' : group.key === 'vlm' ? 'qwen3-vl-8b' : 'Whisper-Large-v3'}
+        placeholder={group.key === 'embedding' ? 'embedding' : group.key === 'summary' ? 'summary' : group.key === 'vlm' ? 'visual-to-text' : 'Whisper-Large-v3'}
         onChange={(e) => setField(modelKey, e.target.value)}
       />
 

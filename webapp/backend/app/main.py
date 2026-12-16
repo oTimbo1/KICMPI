@@ -25,7 +25,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="KicMPi RAG — concept web app",
     version="0.1.0",
-    description="PDF → Markdown → chunks → BGE-M3 → Qdrant → search + grounded summary",
+    description="PDF → Markdown → chunks → embeddings → Qdrant → search + grounded summary",
     lifespan=lifespan,
 )
 

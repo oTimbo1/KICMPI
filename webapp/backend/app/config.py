@@ -29,18 +29,23 @@ class EnvDefaults(BaseSettings):
     # model endpoints (defaults — overridable at runtime via Settings tab)
     # 🔒 Port 8080 on the model system is reserved (pre-existing non-RAG
     # service) — never use it.
+    #
+    # Model ids = the *function aliases* the model servers advertise (see
+    # model-servers/MODELS.md): servers are named by role, not by weights, so
+    # swapping a model never touches the app config. The audio server is the
+    # exception: Lemonade serves its registered model under its own id.
 
     # Qdrant dashboard (built into the Qdrant container, published on the host,
     # see docker-compose.yml). Empty = the frontend derives it from the app's
     # own host + port 6333; set it here (or in the Settings tab) to override.
     qdrant_dashboard_url: str = ""
     embedding_base_url: str = "http://192.168.69.11:8081"
-    embedding_model: str = "bge-m3"
+    embedding_model: str = "embedding"
     embed_dims: int = 1024
     summary_base_url: str = "http://192.168.69.11:8082"
-    summary_model: str = "qwen3-8b"
+    summary_model: str = "summary"
     vlm_base_url: str = "http://192.168.69.11:8084"
-    vlm_model: str = "qwen3-vl-8b"
+    vlm_model: str = "visual-to-text"
     asr_base_url: str = "http://192.168.69.11:8083"
     asr_model: str = "Whisper-Large-v3"
 

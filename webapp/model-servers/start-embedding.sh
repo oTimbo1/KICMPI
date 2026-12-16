@@ -1,7 +1,8 @@
 #!/bin/bash
 #
-# BGE-M3 embedding server (llama.cpp) — KicMPi RAG project
+# Embedding server (llama.cpp) — KicMPi RAG project
 #   Role:     embeds Markdown chunks + user queries → dense 1024-dim vectors (Qdrant)
+#   Alias:    "embedding" — the model id the web app sends (Settings tab / .env)
 #   Source:   https://huggingface.co/lm-kit/bge-m3-gguf   (q8_0 recommended, f16 fallback)
 #   Endpoint: http://<this-system-ip>:8081  →  POST /v1/embeddings (OpenAI-compatible)
 #
@@ -15,10 +16,10 @@ PORT=8081
 
 while true; do
     echo
-    echo "Starting BGE-M3 embedding server on 0.0.0.0:${PORT} ..."
+    echo "Starting embedding server on 0.0.0.0:${PORT} ..."
 
     "$LLAMA_SERVER" \
-      --alias "bge-m3" \
+      --alias "embedding" \
       --embedding \
       --batch-size 8192 \
       --ctx-size 8192 \
@@ -31,7 +32,7 @@ while true; do
       --verbosity 4
 
     echo
-    echo "BGE-M3 server stopped or crashed."
+    echo "Embedding server stopped or crashed."
 
     read -t 5 -p "Terminate script entirely? (y/N): " choice
     choice=${choice:-n}
