@@ -1,6 +1,6 @@
 # Model servers — prep guide (model system)
 
-> For the **KicMPi RAG project**. This folder contains everything needed to run the model servers on the project's model system (a GPU machine on the same LAN as the app host). Copy the whole `model-servers/` folder there, point the llama.cpp scripts at their model files (`MODEL` env var — see §3 for the suggested layout), and start what you need.
+> For the **KicMPi RAG project**. This folder contains everything needed to run the model servers on the project's model system (a GPU machine on the same LAN as the app host). Copy the whole `model-servers/` folder there and edit the **configuration block at the top of each llama.cpp script** (model paths for that machine — see §3 for the suggested layout). The scripts are fully self-contained: they read nothing from environment variables, `.env` files or other parts of the repository.
 >
 > The KicMPi web app (Docker, on the app host) reaches these servers **only via IP:port** — entered once in the app's **Settings tab** (or via `.env`). Nothing in the web app knows or depends on the model system otherwise.
 
@@ -73,15 +73,15 @@ huggingface-cli download ggerganov/whisper.cpp ggml-large-v3.bin --local-dir ~/A
 
 ## 4. Start the servers
 
-Each llama.cpp script uses a simple restart loop (crash → "terminate or restart in 2 s"), binds **`0.0.0.0`** so the app host on the LAN can reach it, and assumes `llama.cpp` is checked out next to the scripts — adjust `LLAMA_SERVER` at the top of each script if your build lives elsewhere.
+Each llama.cpp script uses a simple restart loop (crash → "terminate or restart in 2 s"), binds **`0.0.0.0`** so the app host on the LAN can reach it, and assumes `llama.cpp` is checked out next to the scripts — adjust `LLAMA_SERVER` in its configuration block if your build lives elsewhere. Each script fails fast with a clear message if a configured model file is missing.
 
 ```bash
 chmod +x start-*.sh
 
 # embedding / summary / visual-to-text (llama.cpp):
-MODEL=~/AI/models/bge-m3/bge-m3-q8_0.gguf ./start-embedding.sh        # → http://<this-ip>:8081
-./start-summary.sh                                                     # → http://<this-ip>:8082  (Qwen3-VL weights, text-only)
-./start-visual-to-text.sh                                              # → http://<this-ip>:8084  (same weights + mmproj)
+./start-embedding.sh        # → http://<this-ip>:8081
+./start-summary.sh          # → http://<this-ip>:8082  (Qwen3-VL weights, text-only)
+./start-visual-to-text.sh   # → http://<this-ip>:8084  (same weights + mmproj)
 
 # audio (Lemonade Server, Docker — see start-audio-to-text.sh):
 ./start-audio-to-text.sh   # → http://<this-ip>:8083   (binds 0.0.0.0:8083 → container 13305)
@@ -105,8 +105,8 @@ Run each in its own terminal/tmux pane (or `nohup ... &`). The Lemonade containe
 > this script.**
 
 > ⚠️ **Repeat penalty (2026-12-16):** both Qwen scripts run with `--repeat-penalty 1.05`
-> (mild, env-tunable via `REPEAT_PENALTY`) to blunt degeneration loops on dense pages.
-> Takes effect on the next restart of those servers.
+> (mild, set in the script's configuration block) to blunt degeneration loops on dense
+> pages. Takes effect on the next restart of those servers.
 
 ## 5. Verify (from the app host, or any LAN machine)
 

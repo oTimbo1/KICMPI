@@ -3,21 +3,31 @@
 # Summary server (llama.cpp, text-only role) — KicMPi RAG project
 #   Role:     generates the short grounded NL answer from retrieved Markdown chunks
 #             (Dutch, citations [source, page], abstains when chunks have no answer).
-#   Alias:    "summary" — the model id the web app sends (Settings tab / .env).
+#   Alias:    "summary" — the model id configured in the web app's Settings tab.
 #             Runs the SAME Qwen3-VL-8B weights as the visual-to-text server on
 #             8084, but text-only — no mmproj needed.
 #   Source:   https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF   (Q8_0)
 #   Endpoint: http://<this-system-ip>:8082  →  POST /v1/chat/completions (OpenAI-compatible)
 #   Port:     8082 (8080 is reserved on the model system — see MODELS.md)
 #
+# This script is fully self-contained: everything it needs is configured in
+# the block below — it reads nothing from environment variables, .env files
+# or other parts of the repository.
+#
 cd "$(dirname "$0")"
 
-LLAMA_SERVER="${LLAMA_SERVER:-./llama.cpp/build/bin/llama-server}"
-# GGUF path on THIS machine — set via env or adjust the default below
-# (suggested layout: see MODELS.md §3).
-MODEL="${MODEL:-/path/to/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf}"
+# ── configuration — adjust these values for THIS machine ────────────────────
+# (suggested model layout: see MODELS.md §3)
+LLAMA_SERVER="./llama.cpp/build/bin/llama-server"    # llama.cpp build (next to this script by default)
+MODEL="$HOME/AI/models/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf"
 PORT=8082
-REPEAT_PENALTY="${REPEAT_PENALTY:-1.05}"   # mild; blunts degeneration loops (see start-visual-to-text.sh)
+REPEAT_PENALTY=1.05   # mild; blunts degeneration loops (see start-visual-to-text.sh)
+
+if [[ ! -f "$MODEL" ]]; then
+    echo "ERROR: model file not found: $MODEL" >&2
+    echo "       → adjust MODEL in the configuration block above for this machine." >&2
+    exit 1
+fi
 
 while true; do
     echo
@@ -38,7 +48,7 @@ while true; do
       --port "$PORT" \
       --repeat-penalty "$REPEAT_PENALTY" \
       --ubatch-size 512 \
-      --verbosity 2
+      --verbosity 4
 
     echo
     echo "Summary server stopped or crashed."
