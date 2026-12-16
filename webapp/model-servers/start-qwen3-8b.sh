@@ -15,7 +15,7 @@ cd "$(dirname "$0")"
 LLAMA_SERVER="${LLAMA_SERVER:-./llama.cpp/build/bin/llama-server}"
 # GGUF path on THIS machine — set via env or adjust the default below
 # (suggested layout: see MODELS.md §3).
-MODEL="${MODEL:-/path/to/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf}"   # ← adjust
+MODEL="${MODEL:-/path/to/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf}"
 PORT=8082
 REPEAT_PENALTY="${REPEAT_PENALTY:-1.05}"   # mild; blunts degeneration loops (see start-qwen3-vl.sh)
 

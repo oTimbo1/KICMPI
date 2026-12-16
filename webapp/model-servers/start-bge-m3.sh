@@ -20,11 +20,6 @@ while true; do
     "$LLAMA_SERVER" \
       --alias "bge-m3" \
       --embedding \
-      # Physical batch must fit our longest single input (a Markdown chunk is
-      # ≤ ~500 tokens by design; 8192 leaves headroom). The default of 512
-      # makes llama.cpp return HTTP 500 ("input is too large to process") for
-      # any longer input — the web app also degrades long inputs defensively,
-      # but 8192 is the clean fix.
       --batch-size 8192 \
       --ctx-size 8192 \
       --host 0.0.0.0 \
@@ -32,7 +27,8 @@ while true; do
       --n-gpu-layers all \
       --parallel 1 \
       --port "$PORT" \
-      --ubatch-size 512
+      --ubatch-size 8192 \
+      --verbosity 4
 
     echo
     echo "BGE-M3 server stopped or crashed."
