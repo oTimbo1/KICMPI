@@ -1,4 +1,4 @@
-"""Structure-aware chunking of canonical Markdown (PLAN v2 §4.4 / §5.4).
+"""Structure-aware chunking of canonical Markdown.
 
 Boundaries (first-class, next to each other):
   * ``## Page N``        — pdf/image/text (unchanged v1 behaviour)
@@ -28,8 +28,8 @@ MAX_TOKENS = 350
 OVERLAP_FRACTION = 0.15
 MIN_OVERLAP_WORDS = 20
 
-# Note: "tokens" in the plan (256–512) are counted here as whitespace-split
-# words (deterministic, per PLAN v1 §5.4). Dutch text runs ≈1.3–1.4 BGE-M3
+# Note: the 256–512-token target is counted here as whitespace-split words
+# (deterministic). Dutch text runs ≈1.3–1.4 BGE-M3
 # tokens per word, so 200–350 words ≈ 280–480 real tokens — inside the
 # 256–512-token band AND inside the llama.cpp physical-batch limit (512
 # tokens) of the embedding server on the model system.

@@ -1,4 +1,4 @@
-"""Media preparation for the v2 pipeline (PLAN_WEBAPP_V2.md §4.3 / §5.1).
+"""Media preparation for the video/audio pipeline.
 
 FFmpeg is the only heavy dependency (C7 — media prep only, no models). All
 functions are deterministic and raise a typed :class:`MediaError` with a

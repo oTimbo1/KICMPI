@@ -1,21 +1,22 @@
 #!/bin/bash
 #
-# Lemonade Server (Docker) — KicMPi RAG project
+# Audio-to-text server (Lemonade Server, Docker) — KicMPi RAG project
 #   Role:     audio-to-text converter: video audio + audio files
 #             → timestamped segments (→ Markdown by the web app backend)
+#   Model id: Lemonade serves its registered models under their own ids — the
+#             web app sends "Whisper-Large-v3" (the exact id from GET /v1/models).
+#             Unlike the llama.cpp servers there is no alias to rename here.
 #   Source:   ghcr.io/lemonade-sdk/lemonade-server:latest  (see
 #             https://lemonade-server.ai/docs/guide/install/docker/)
 #   Endpoint: http://<this-system-ip>:8083
 #             GET  /v1/models
 #             POST /v1/audio/transcriptions  (OpenAI-compatible, verbose_json)
-#   Needed:   full pipeline (yes) — the other three roles keep their
-#             llama.cpp start scripts; Lemonade only hosts the audio role.
 #
 # Usage:
-#   ./start-lemonade.sh           # start (idempotent — safe to re-run), then an
-#                                 # interactive control panel in the same
-#                                 # terminal: status / stop / restart /
-#                                 # stop+remove / stream logs / quit
+#   ./start-audio-to-text.sh   # start (idempotent — safe to re-run), then an
+#                              # interactive control panel in the same
+#                              # terminal: status / stop / restart /
+#                              # stop+remove / stream logs / quit
 #
 # Stop / restart / logs — the panel does all of this; plain docker commands
 # work from any terminal as before:
@@ -25,8 +26,8 @@
 #
 cd "$(dirname "$0")"
 
-# 🔒 Port policy (see MODELS.md / PLAN_WEBAPP_V2.md): port 8080 on this system
-# is RESERVED (pre-existing non-RAG service) — never use it. 8083 = audio.
+# 🔒 Port policy (see MODELS.md): port 8080 on this system is RESERVED
+# (pre-existing non-RAG service) — never use it. 8083 = audio.
 
 HOST_PORT=8083
 
@@ -91,7 +92,7 @@ while true; do
         x|X)
             echo "-> Stopping and removing container..."
             docker rm -f lemonade-server
-            echo "-> Done. Container removed (re-run ./start-lemonade.sh to recreate it)."
+            echo "-> Done. Container removed (re-run ./start-audio-to-text.sh to recreate it)."
             break
             ;;
         l|L)

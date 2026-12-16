@@ -1,4 +1,4 @@
-// Compact navy hero band — approved stand-in for the site's photo hero (PLAN §6).
+// Compact navy hero band — approved stand-in for the site's photo hero.
 export default function Hero() {
   return (
     <section className="bg-kicmpi-navy">

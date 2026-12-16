@@ -1,11 +1,11 @@
 """Documents & Jobs: upload, list, get, cancel, delete, original-file download + background
-ingestion (PLAN v2 §5.4).
+ingestion.
 
-Upload pipeline per type (v2):
+Upload pipeline per type:
     validate (extension + magic bytes + ffprobe for media) → save to volume
     → job entry (type + language) → background ingestion (P2+ converters)
 
-Per-type upload limits (v2 §4.6): PDF 100 MB · image 100 MB · audio 512 MB ·
+Per-type upload limits: PDF 100 MB · image 100 MB · audio 512 MB ·
 video 5120 MB · text 25 MB. Oversize → 413, unknown/invalid type → 415, both
 with Dutch messages.
 
@@ -17,20 +17,27 @@ temp data — nothing leaks.
 
 The original file is kept on the uploads volume as ``{doc_id}{ext}`` and served
 back through ``GET /{doc_id}/file`` (inline — the browser plays video/audio,
-shows images, renders PDFs).
+shows images, renders PDFs). The translated Markdown (``{doc_id}.md`` — the
+complete pre-chunking content, written right after conversion) is served
+through ``GET /{doc_id}/markdown`` (download) and bulk-exported as one zip
+through ``GET /markdown-all`` (with a manifest.json) — the feature side of the
+supervised classification dataset.
 """
 from __future__ import annotations
 
+import io
 import json
 import re
 import shutil
 import subprocess
 import threading
 import uuid
+import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from .. import job, store
 from ..config import (
@@ -158,6 +165,27 @@ def _text_ok(path: Path) -> bool:
         return False
 
 
+def _markdown_name(filename: str) -> str:
+    """The translated-Markdown download name: the original upload filename
+    with its extension swapped for ``.md`` (inner dots are kept — e.g.
+    ``…_123atex.eu_-_waterstof.pdf`` → ``…_123atex.eu_-_waterstof.md``)."""
+    stem, dot, ext = filename.rpartition(".")
+    return f"{stem}{dot}md" if dot and stem else f"{filename}.md"
+
+
+def remove_doc_files(job_id: str, entry: dict) -> None:
+    """Remove everything kept on disk for a job: the original file, its
+    translated Markdown (``{job_id}.md``) and the per-doc work dir
+    (extracted WAV / frames). Used by both delete endpoints."""
+    d = _uploads_dir()
+    ext = entry.get("ext", ".pdf")
+    for p in (d / f"{job_id}{ext}", d / f"{job_id}.md"):
+        p.unlink(missing_ok=True)
+    work = d / f"{job_id}_work"
+    if work.exists():
+        shutil.rmtree(work, ignore_errors=True)
+
+
 @router.post("", response_model=UploadOut)
 async def upload_document(
     file: UploadFile = File(...),
@@ -237,6 +265,54 @@ def list_documents():
     return [JobOut(**entry) for entry in job.list_all()]
 
 
+@router.get("/markdown-all")
+def export_all_markdowns():
+    """Download every translated Markdown as one zip — the dataset-collection
+    shortcut for the classification-tagging workflow: one call, no container
+    access needed (``curl -O http://<app-host>:8090/api/documents/markdown-all``).
+
+    Contains every job whose Markdown conversion completed (including failed
+    jobs that got that far), named after the original file (``.md``; re-uploads
+    of the same file get a ``-2``/``-3``… suffix). ``manifest.json`` inside the
+    zip maps each entry back to its job (id, filename, status, chunks,
+    created_at) so the dataset can be joined with the tags.
+
+    NOTE: declared before ``/{job_id}`` on purpose — FastAPI matches routes in
+    registration order, so ``/markdown-all`` must win over the id pattern.
+    """
+    used: dict[str, int] = {}
+    manifest: list[dict] = []
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for entry in job.list_all():
+            p = _uploads_dir() / f"{entry['job_id']}.md"
+            if not p.exists():
+                continue
+            name = _markdown_name(entry["filename"])
+            stem, dot, ext = name.rpartition(".")
+            candidate, n = name, 1
+            while candidate.lower() in used:
+                n += 1
+                candidate = f"{stem}-{n}{dot}{ext}"
+            used[candidate.lower()] = True
+            zf.writestr(candidate, p.read_bytes())
+            manifest.append({
+                "job_id": entry["job_id"],
+                "filename": entry["filename"],
+                "markdown_file": candidate,
+                "status": entry.get("status"),
+                "chunks": entry.get("chunks", 0),
+                "created_at": entry.get("created_at"),
+            })
+        zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="kicmpi-markdown-{stamp}.zip"'},
+    )
+
+
 @router.get("/{job_id}", response_model=JobOut)
 def get_document(job_id: str):
     entry = job.get(job_id)
@@ -270,6 +346,30 @@ def get_document_file(job_id: str):
     )
 
 
+@router.get("/{job_id}/markdown")
+def get_document_markdown(job_id: str):
+    """Serve the document's translated Markdown — the complete pre-chunking
+    KicMPi-format content (``{job_id}.md`` on the uploads volume), i.e. the
+    dataset 'feature' file. Served as an attachment named after the original
+    file (``.md``); the frontend overlay fetches the text from here."""
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise HTTPException(status_code=400, detail="Ongeldig document-id.")
+    entry = job.get(job_id)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Document niet gevonden.")
+    p = _uploads_dir() / f"{job_id}.md"
+    if not p.exists():
+        raise HTTPException(
+            status_code=410, detail="De vertaalde markdown is niet (meer) beschikbaar."
+        )
+    return FileResponse(
+        p,
+        media_type="text/markdown",
+        filename=_markdown_name(entry["filename"]),
+        content_disposition_type="attachment",
+    )
+
+
 @router.post("/{job_id}/cancel", response_model=dict)
 def cancel_document(job_id: str):
     """Cancel an in-progress ingestion job.
@@ -292,6 +392,51 @@ def cancel_document(job_id: str):
         return {"ok": True, "job_id": job_id, "status": "cancelling"}
 
     return {"ok": True, "job_id": job_id, "status": entry["status"], "message": "Taak is al gestopt"}
+
+
+@router.post("/{job_id}/reprocess", response_model=dict)
+def reprocess_document(job_id: str):
+    """Re-run the full ingestion of a job from its stored original file.
+
+    Used after pipeline changes (converter prompts, sanitizers, chunking) to
+    refresh the corpus in place — the job keeps its id, filename and creation
+    time; its previous vectors are removed first and the Markdown is rewritten
+    by the current pipeline. Only allowed on terminal jobs (stored/error/
+    cancelled) whose original is still on the volume.
+    """
+    entry = job.get(job_id)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Document niet gevonden.")
+
+    if entry.get("status") in ("queued", "running", "cancelling"):
+        raise HTTPException(
+            status_code=409, detail="Deze taak is momenteel bezig — probeer het later opnieuw."
+        )
+
+    ext = entry.get("ext", ".pdf")
+    src = _uploads_dir() / f"{job_id}{ext}"
+    if not src.exists():
+        raise HTTPException(
+            status_code=410, detail="Het originele bestand is niet (meer) beschikbaar."
+        )
+
+    # Remove the previous run's vectors (main + any leftover isolation
+    # collection) before re-running, so stale chunks can't survive a shorter
+    # re-conversion.
+    try:
+        store.delete_by_doc(job_id)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500, detail=f"Vectors konden niet worden verwijderd: {e}"
+        ) from e
+
+    job.reset_for_reprocess(job_id)
+    threading.Thread(
+        target=_ingest,
+        args=(job_id, entry["filename"], entry["type"], entry.get("language", "nl"), ext),
+        daemon=True,
+    ).start()
+    return {"ok": True, "job_id": job_id, "status": "queued"}
 
 
 @router.delete("/{job_id}", response_model=dict)
@@ -317,19 +462,8 @@ def delete_document(job_id: str):
             status_code=500, detail=f"Vectors konden niet worden verwijderd: {e}"
         ) from e
 
-    d = _uploads_dir()
-    ext = entry.get("ext", ".pdf")
-    for p in (d / f"{job_id}{ext}", d / f"{job_id}.md"):
-        if p.exists():
-            p.unlink()
-    # remove the per-doc work dir (extracted WAV / frames) if present
-    work = d / f"{job_id}_work"
-    if work.exists():
-        shutil.rmtree(work, ignore_errors=True)
-    # remove the translated-files copy if present
-    translated_file = d / "translated-files" / f"{entry['filename'].stem.replace('.', '_')}.md"
-    if translated_file.exists():
-        translated_file.unlink()
+    # Remove the original file, the translated Markdown and the work dir
+    remove_doc_files(job_id, entry)
     job.remove(job_id)
     return {"ok": True, "job_id": job_id}
 
@@ -538,12 +672,6 @@ def _ingest(job_id: str, filename: str, doc_type: str, language: str, ext: str) 
             raise RuntimeError(f"Onbekend type: {doc_type}")
 
         md_path.write_text(markdown, encoding="utf-8")
-
-        # ── also save a copy in translated-files/ (replaced on each re-upload) ──
-        _translated_dir = _uploads_dir() / "translated-files"
-        _translated_dir.mkdir(exist_ok=True)
-        translated_name = Path(filename).stem.replace(".", "_")
-        (_translated_dir / f"{translated_name}.md").write_text(markdown, encoding="utf-8")
 
         # ── merging (video only) ──
         if doc_type == "video":

@@ -1,4 +1,4 @@
-"""Status + endpoint probes (PLAN §5.3).
+"""Status + endpoint probes.
 
 ``GET /status`` — app + Qdrant + both model endpoints, probed with a short
 (1.5 s) timeout against ``{base}/v1/models``. The frontend header renders

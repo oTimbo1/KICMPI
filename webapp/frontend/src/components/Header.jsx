@@ -1,4 +1,4 @@
-// Sticky white header: logo left, tabs + status dots right (PLAN §6).
+// Sticky white header: logo left, tabs + status dots right.
 export default function Header({ tabs, active, onSelect, status }) {
   return (
     <header className="sticky top-0 z-20 border-b border-kicmpi-line bg-white shadow-sm">

@@ -108,7 +108,7 @@ export default function SearchView() {
                 ? 'Geen relevante chunks gevonden. Probeer een andere vraag of een bredere top-k.'
                 : `${results.chunks.length} chunks gevonden in ${results.took_ms} ms`}
             </p>
-            {/* Summary first — it is based on the chunks listed below it (PLAN v1.1) */}
+            {/* Summary first — it is based on the chunks listed below it */}
             <SummaryPanel summary={results.summary} />
             <div className="mt-4 space-y-4">
               {results.chunks.map((c, i) => (

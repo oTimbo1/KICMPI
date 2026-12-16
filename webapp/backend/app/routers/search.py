@@ -1,6 +1,6 @@
 """Search: query embedding → Qdrant top-k → chunks + best-effort summary.
 
-Chunk retrieval succeeds independently of the summary model (PLAN §5.2):
+Chunk retrieval succeeds independently of the summary model:
 summary failures surface as ``summary.status = "error: …"`` while the chunks
 are still returned.
 """

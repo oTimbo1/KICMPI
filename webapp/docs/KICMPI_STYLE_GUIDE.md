@@ -99,7 +99,7 @@
 ## 8. Tailwind design tokens (drop-in for the concept app)
 
 ```js
-// tailwind theme extension (see PLAN_WEBAPP_V1.md)
+// tailwind theme extension
 colors: {
   kicmpi: {
     blue:      '#1668B1',  // primary action / headings / links

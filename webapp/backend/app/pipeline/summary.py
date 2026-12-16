@@ -1,7 +1,7 @@
-"""Grounded summary via the summary LLM (Qwen3-8B on llama.cpp) — PLAN §5.5.
+"""Grounded summary via the summary LLM (text-only role of Qwen3-VL-8B on llama.cpp).
 
 Best-effort by design: any failure yields ``status: "error: …"`` (or
-``"unconfigured"``) and **never blocks chunk retrieval** (PLAN §5.2).
+``"unconfigured"``) and **never blocks chunk retrieval**.
 
 System prompt (Dutch, per TOOLING_SELECTION_AND_PIPELINE.md §3.7): answer only
 from the provided chunks, be concise, cite each claim as [bron, pagina], and

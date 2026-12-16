@@ -1,5 +1,5 @@
-// v2 live pipeline progress — step list derived from the job's type
-// (PLAN §5.4): parsing → transcribing → describing → merging → chunking →
+// Live pipeline progress — step list derived from the job's type:
+// parsing → transcribing → describing → merging → chunking →
 // embedding → stored, with the live `detail` line (e.g. "frames: 34/72").
 const STEPS_BY_TYPE = {
   pdf: [

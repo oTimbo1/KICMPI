@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 
 # ── Documents / Jobs ─────────────────────────────────────────────────────────
@@ -14,7 +14,9 @@ class DocumentOut(BaseModel):
     type: str = "pdf"  # pdf | video | audio | image | text
     language: str = "nl"  # nl | en | de | fr (audio/video lane + header)
     detail: Optional[str] = None  # Dutch one-line progress line (e.g. "frames: 34/72")
-    uploaded_at: str  # ISO 8601 (UTC)
+    # ISO 8601 (UTC). Job entries name this field ``created_at`` (job.py) while
+    # the legacy docs.json manifest used ``uploaded_at`` (state.py) — accept both.
+    uploaded_at: str = Field(default="", validation_alias=AliasChoices("created_at", "uploaded_at"))
     status: str  # queued | running | cancelling | cancelled | error | stored
     stage: str
     progress: int = Field(ge=0, le=100)

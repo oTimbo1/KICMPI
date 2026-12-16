@@ -1,4 +1,4 @@
-// Always-present AI-samenvatting panel (PLAN §6 View 2).
+// Always-present AI-samenvatting panel.
 // States: loading (search in flight) · ok (grounded text with [bron, pagina]
 // citations) · unconfigured/unavailable/error (neutral box — never hides chunks).
 export default function SummaryPanel({ summary, loading }) {

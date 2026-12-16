@@ -1,4 +1,4 @@
-"""KicMPi RAG concept web app — FastAPI backend (PLAN_WEBAPP_V1.md §5).
+"""KicMPi RAG concept web app — FastAPI backend.
 
 Run (inside Docker): uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
@@ -25,7 +25,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="KicMPi RAG — concept web app",
     version="0.1.0",
-    description="PDF → Markdown → chunks → BGE-M3 → Qdrant → search + grounded summary",
+    description="PDF → Markdown → chunks → embeddings → Qdrant → search + grounded summary",
     lifespan=lifespan,
 )
 

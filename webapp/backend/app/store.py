@@ -2,8 +2,8 @@
 commits**.
 
 The collection is created on first use (cosine, ``EMBED_DIMS``) with payload
-indexes on ``doc_id`` / ``type`` / ``page`` / ``start`` (PLAN §5.4 step 5 /
-§4.4). Missing indexes are (re)created on every ensure, so collections
+indexes on ``doc_id`` / ``type`` / ``page`` / ``start``. Missing indexes
+are (re)created on every ensure, so collections
 created by an earlier version gain the new ``start`` index without a manual
 migration.
 
