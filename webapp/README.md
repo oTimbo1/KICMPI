@@ -16,15 +16,16 @@ project report) and serves two purposes:
 
 It is therefore **not a one-off demo**: expect continuous, mostly data-science-driven iteration.
 See `docs/KICMPI_STYLE_GUIDE.md` (branding), `model-servers/MODELS.md` (model-system side) and the
-project root's `TOOLING_SELECTION_AND_PIPELINE.md` + `SPRINT_PLAN.md` for the wider context.
+repository root's `README.md` (the wider project).
 
 - **Language:** Dutch UI
 - **Stack:** React + Vite + Tailwind (served by nginx) · Python FastAPI · Qdrant — all in Docker
-- **Models run OUTSIDE the app** on the project's model system (same LAN): BGE-M3 (embeddings),
-  Qwen3-VL-8B (summaries **and** vision — the same weights serve both roles, on 8082/8084),
-  whisper-large-v3 (audio) — reached **only via IP:port** over OpenAI-compatible endpoints,
-  entered once in the app's **Settings tab**. No model weights in the app, no GPU needed on the
-  app host, **data never leaves our own infrastructure** (AVG: an important requirement for KicMPi).
+- **Models run OUTSIDE the app** on the project's model system (same LAN), named by **function**:
+  embedding (8081), summary (8082), visual-to-text (8084), audio-to-text (8083, Lemonade serving
+  whisper-large-v3). The two Qwen roles currently share one set of Qwen3-VL-8B weights — servers
+  are reached **only via IP:port** over OpenAI-compatible endpoints, entered once in the app's
+  **Settings tab**. No model weights in the app, no GPU needed on the app host, **data never
+  leaves our own infrastructure** (AVG: an important requirement for KicMPi).
 
 ---
 
@@ -49,7 +50,7 @@ project root's `TOOLING_SELECTION_AND_PIPELINE.md` + `SPRINT_PLAN.md` for the wi
 └──────────────────────────────────┼─────────────────────────────────┘
         ┌───────────────┬───────────────┬───────────────┬───────────┐
         ▼               ▼               ▼               ▼           │
-   BGE-M3 :8081   Qwen3-VL :8082  Qwen3-VL :8084  Whisper :8083      │
+   embedding :8081   summary :8082  visual-to-text :8084  audio-to-text :8083 │
         MODEL SYSTEM (192.168.69.11 — same LAN)                      │
 └───────────────────────────────────────────────────────────────────┘
 ```
@@ -145,22 +146,21 @@ language, chunk_markdown}` — `page` for pdf/image/text, `start`/`end` (int sec
 > not a production system: keep both ports on the project LAN only.
 
 🔒 **Port policy (model system):** port **8080 is reserved** (a pre-existing non-RAG service)
-and must **never** be used by the RAG system. RAG ports there: **8081** embedding (BGE-M3),
-**8082** summary (Qwen3-8B), **8083** audio (whisper-large-v3, Lemonade Server),
-**8084** vision (Qwen3-VL-8B).
+and must **never** be used by the RAG system. RAG ports there: **8081** embedding,
+**8082** summary, **8083** audio-to-text (Lemonade Server), **8084** visual-to-text.
 
 ## 2. Prerequisites
 
 1. **Docker** + the Compose plugin on the app host.
 2. **Model system** (LAN IP `192.168.69.11`) with the four model servers up — see
-   `model-servers/` (startup scripts `start-bge-m3.sh` on **8081**, `start-qwen3-8b.sh` on
-   **8082** (Qwen3-VL weights, text-only summary role), `start-qwen3-vl.sh` on **8084**,
-   `start-lemonade.sh` on **8083**, all bound `0.0.0.0`). Quick check from the app host:
+   `model-servers/` (function-named startup scripts `start-embedding.sh` on **8081**,
+   `start-summary.sh` on **8082**, `start-visual-to-text.sh` on **8084**,
+   `start-audio-to-text.sh` on **8083**, all bound `0.0.0.0`). Quick check from the app host:
    ```bash
-   curl http://192.168.69.11:8081/v1/models   # BGE-M3    → "bge-m3"
-   curl http://192.168.69.11:8082/v1/models   # summary   → "qwen3-8b"  (alias unchanged)
-   curl http://192.168.69.11:8084/v1/models   # vision    → "qwen3-vl-8b"
-   curl http://192.168.69.11:8083/v1/models   # Whisper   → "Whisper-Large-v3"
+   curl http://192.168.69.11:8081/v1/models   # embedding      → "embedding"
+   curl http://192.168.69.11:8082/v1/models   # summary        → "summary"
+   curl http://192.168.69.11:8084/v1/models   # visual-to-text → "visual-to-text"
+   curl http://192.168.69.11:8083/v1/models   # audio-to-text  → "Whisper-Large-v3"  (Lemonade's own id)
    ```
    (or one click per model in the app's Settings tab → **Test verbinding**)
 3. Host firewall: allow **inbound TCP 8090** (app) and, if you want dashboard access from other
@@ -241,6 +241,7 @@ curl -X POST http://localhost:8090/api/search \
      -d '{"query":"Waar vond het demo-event plaats?","top_k":5}'
 curl -F "file=@/path/to/document.mp4" -F "language=nl" \
      http://localhost:8090/api/documents
+curl -X POST http://localhost:8090/api/documents/<doc_id>/reprocess   # re-run ingestion from the stored original
 curl -OJ http://localhost:8090/api/documents/<doc_id>/file   # original uploaded file
 # Qdrant REST API (direct, same data the app stores):
 curl http://localhost:6333/collections
@@ -252,7 +253,7 @@ curl http://localhost:6333/collections
 |---|---|
 | Red **Embeddings** dot | `curl http://<model-ip>:8081/v1/models`; correct IP in Settings tab; 🔒 never 8080 |
 | Red **Samenvatting** dot (chunks still work!) | `curl http://<model-ip>:8082/v1/models`; first inference can be slow (model warm-up) — run one test search |
-| Red **Visie** dot | `curl http://<model-ip>:8084/v1/models`; correct IP + model id in Settings (e.g. `qwen3-vl-8b`); a single page/frame may fail transiently — the markdown keeps an honest placeholder note |
+| Red **Visie** dot | `curl http://<model-ip>:8084/v1/models`; correct IP + model id in Settings (e.g. `visual-to-text`); a single page/frame may fail transiently — the markdown keeps an honest placeholder note |
 | Red **Audio** dot | `curl http://<model-ip>:8083/v1/models`; correct IP + model id in Settings (e.g. `Whisper-Large-v3` — the exact id from `GET /v1/models`) |
 | Red **Qdrant** dot | `docker compose ps`; `docker compose logs qdrant` |
 | Dashboard doesn't open | Is `http://<host-ip>:6333/dashboard` reachable? Firewall TCP 6333; check the URL in the Settings tab |
@@ -284,10 +285,10 @@ curl http://localhost:6333/collections
   re-headed sub-chunks.
 - **IDs:** `chunk_id = sha256(doc_id:chunk_index)` (deterministic, idempotent re-ingest); the
   Qdrant point id is its first 128 bits (UUID requirement), the full id stays in the payload.
-- **Embedding:** BGE-M3 dense, 1024-dim, cosine. llama.cpp rejects single inputs longer than
-  its physical batch with HTTP 500 — the backend degrades adaptively (per-text retry,
-  recursive sentence-bounded split + L2-normalised segment averaging), and the startup script
-  sets `--batch-size 8192` as the clean fix.
+- **Embedding:** dense, 1024-dim, cosine (currently BGE-M3 q8_0 behind the `embedding` alias).
+  llama.cpp rejects single inputs longer than its physical batch with HTTP 500 — the backend
+  degrades adaptively (per-text retry, recursive sentence-bounded split + L2-normalised segment
+  averaging), and the startup script sets `--batch-size 8192` as the clean fix.
 - **Summary:** grounded Dutch prompt (answer only from the chunks, cite `[bron, p. N]` or
   `[bron, mm:ss]`, abstain if unknown); `temperature 0.2`, thinking disabled for speed.
   Summary failure never blocks chunk retrieval.
@@ -300,6 +301,12 @@ curl http://localhost:6333/collections
   `GET /api/documents/{id}/markdown` (download, original filename), shown in a Taken-page overlay,
   and bulk-exported via `GET /api/documents/markdown-all` (zip + manifest.json) — the feature side
   of the supervised classification dataset. Deleting a job removes the files from disk.
+- **Conversion sanitizer:** every VLM page response passes `pipeline/sanitize.py` before it joins
+  the Markdown — degeneration loops are cut (with an honest Dutch placeholder), fabricated image
+  embeds and conversion meta-noise are stripped, descriptive HTML comments become visible prose,
+  code fences are balanced. Prompt v2.2 (`prompts.py`) guards at the source; the sanitizer is the
+  deterministic guarantee. `POST /api/documents/{id}/reprocess` re-runs a job from its stored
+  original after pipeline changes — id, filename and creation time are kept.
 
 ## 9. Project layout
 
@@ -318,18 +325,15 @@ curl http://localhost:6333/collections
     ├── Dockerfile · requirements.txt
     └── app/
         ├── main.py · config.py (env + Settings-tab overrides) · schemas.py
-        ├── store.py (Qdrant) · state.py (docs.json manifest)
-        ├── pipeline/  media.py · vlm.py · asr.py · prompts.py · merge.py
+        ├── store.py (Qdrant) · job.py (job manifest, jobs.json) · state.py (docs state)
+        ├── pipeline/  media.py · vlm.py · asr.py · prompts.py · sanitize.py · merge.py
         │            pdf.py (vision-only) · image.py · text.py
         │            chunking.py · embedding.py (real + mock) · summary.py
-        └── routers/   documents.py · search.py · status.py (+ /probe) · settings.py
+        └── routers/   documents.py · jobs.py · search.py · status.py (+ /probe) · settings.py
 ```
 
 ## 10. Roadmap (next iterations)
 
-- **Ingestion robustness** (from the 28-document markdown quality evaluation): post-processing
-  sanitizer for VLM output (strip fabricated image embeds / HTML comments, detect repetition
-  loops), prompt guardrails against URL invention, and VLM sampling tuning (repetition penalty).
 - **Evaluation & tuning** (the core data-science work): evaluation set + metrics, retrieval
   quality experiments (chunk size/overlap, embedding model, top-k, hybrid/sparse retrieval),
   logged per CRISP-DM iteration for the report.
