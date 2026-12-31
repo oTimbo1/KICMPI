@@ -73,8 +73,9 @@ export const listJobs = () => request('/jobs')
 export const cancelJob = (id) => request(`/jobs/${id}/cancel`, { method: 'POST' })
 export const deleteJob = (id) => request(`/jobs/${id}`, { method: 'DELETE' })
 
-export const search = ({ query, top_k = 5, doc_id = null }) =>
-  request('/search', { method: 'POST', body: { query, top_k, doc_id } })
+// Retrieval depth is fixed server-side — no top-k choice for the user.
+export const search = ({ query, doc_id = null }) =>
+  request('/search', { method: 'POST', body: { query, doc_id } })
 
 export const getStatus = () => request('/status')
 

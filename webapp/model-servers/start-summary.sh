@@ -38,7 +38,7 @@ while true; do
       --batch-size 512 \
       --cache-type-k q8_0 \
       --cache-type-v q8_0 \
-      --ctx-size 16384 \
+      --ctx-size 32768 \
       --flash-attn on \
       --host 0.0.0.0 \
       --jinja \

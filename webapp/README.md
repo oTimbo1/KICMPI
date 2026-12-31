@@ -210,11 +210,15 @@ segmenten)`), chunk count, and status. The **filename is clickable** and opens t
 file in a new tab (video/audio play, images display, PDFs render). Delete removes the files,
 the work dir and all its vectors.
 
-**Zoeken** — Dutch query + top-k (3/5/10) + optional document filter. The **AI-samenvatting
-appears first** (grounded, citing `[bestandsnaam, p. N]` for pdf/image or `[bestandsnaam, mm:ss]`
-for video/audio), below it the retrieved chunks — **collapsed by default** (rank · score ·
-time chip or page chip · type badge · source file); the round arrow expands a chunk's content.
-Clicking a chunk's **source filename** opens the original file.
+**Zoeken** — Dutch query + optional document filter (retrieval depth is fixed server-side:
+50 chunks, at most 10 file-groups — no top-k choice). The **AI-samenvatting appears first**
+(grounded, fluent prose citing `[bestandsnaam, p. N–M]` or `[bestandsnaam, mm:ss–mm:ss]`),
+below it the retrieved chunks **grouped by original file** — one expandable result per file
+(rank · group score = best passage · location span · type · passage count · source file);
+expanding lists each passage by location only (page range / time range + per-passage score),
+linking to the original file at that page/timestamp. Chunk text is never shown on this page
+(it stays behind the scenes: Qdrant dashboard + Taken markdown). See
+`docs/SEARCH_GROUPING.md` for the design decisions.
 
 **Instellingen** — model endpoints (see §4), dashboard URL, and **Demo-modus** (mock embeddings
 — an offline development fallback only, off by default; toggling requires re-ingesting the
@@ -238,7 +242,7 @@ curl http://localhost:8090/api/documents          # list docs + pipeline state
 curl http://localhost:8090/api/status             # all four model endpoints + qdrant
 curl -X POST http://localhost:8090/api/search \
      -H 'Content-Type: application/json' \
-     -d '{"query":"Waar vond het demo-event plaats?","top_k":5}'
+     -d '{"query":"Waar vond het demo-event plaats?"}'
 curl -F "file=@/path/to/document.mp4" -F "language=nl" \
      http://localhost:8090/api/documents
 curl -X POST http://localhost:8090/api/documents/<doc_id>/reprocess   # re-run ingestion from the stored original
@@ -289,9 +293,11 @@ curl http://localhost:6333/collections
   llama.cpp rejects single inputs longer than its physical batch with HTTP 500 — the backend
   degrades adaptively (per-text retry, recursive sentence-bounded split + L2-normalised segment
   averaging), and the startup script sets `--batch-size 8192` as the clean fix.
-- **Summary:** grounded Dutch prompt (answer only from the chunks, cite `[bron, p. N]` or
-  `[bron, mm:ss]`, abstain if unknown); `temperature 0.2`, thinking disabled for speed.
-  Summary failure never blocks chunk retrieval.
+- **Summary:** grounded Dutch prompt over chunks **grouped by original file** (passages
+  from one file = one source, summarised once; fluent prose, cite `[bron, p. N–M]` or
+  `[bron, mm:ss–mm:ss]`, abstain if unknown); `temperature 0.2`, thinking disabled for
+  speed. Summary failure never blocks chunk retrieval. Summary context: 32k
+  (`model-servers/start-summary.sh`).
 - **Settings:** env defaults + runtime overrides persisted to the `config` volume, effective
   immediately.
 - **Originals kept:** the uploaded file stays at `uploads/{doc_id}{ext}`, served back

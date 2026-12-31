@@ -41,22 +41,41 @@ class UploadOut(BaseModel):
 # ── Search ────────────────────────────────────────────────────────────────────
 
 class SearchRequest(BaseModel):
+    # Retrieval depth is fixed server-side (routers/search.py:
+    # RETRIEVAL_DEPTH / MAX_GROUPS) — the Zoeken page has no top-k choice.
     query: str = Field(min_length=1)
-    top_k: int = Field(default=5, ge=1, le=20)
     doc_id: Optional[str] = None
 
 
 class ChunkOut(BaseModel):
+    """One retrieved chunk, *location only* — chunk text is never returned
+    to the frontend (see routers/search.py). ``page``/``page_end`` bracket
+    the pages the chunk spans; ``start``/``end`` are seconds (video/audio).
+    """
+
     chunk_id: str
+    chunk_index: int = 0  # position in the original file (document order)
+    page: Optional[int] = None
+    page_end: Optional[int] = None
+    start: Optional[int] = None  # seconds — video/audio
+    end: Optional[int] = None  # seconds — video/audio
+    score: float
+
+
+class GroupOut(BaseModel):
+    """One search result: all retrieved chunks of one original file.
+
+    ``score`` is the max chunk score in the group (see
+    docs/SEARCH_GROUPING.md for the argumentation).
+    """
+
     doc_id: str
     source: str
     title: str
     type: str = "pdf"  # pdf | video | audio | image | text
-    page: Optional[int] = None
-    start: Optional[int] = None  # seconds — video/audio
-    end: Optional[int] = None  # seconds — video/audio
     score: float
-    text: str
+    chunk_count: int
+    chunks: list[ChunkOut]
 
 
 class SummaryOut(BaseModel):
@@ -67,7 +86,8 @@ class SummaryOut(BaseModel):
 
 class SearchResponse(BaseModel):
     query: str
-    chunks: list[ChunkOut]
+    groups: list[GroupOut]
+    retrieved_chunks: int  # chunks retrieved before grouping / MAX_GROUPS cap
     summary: SummaryOut
     took_ms: int
 
