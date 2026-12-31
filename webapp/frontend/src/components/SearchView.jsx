@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react'
-import ChunkCard from './ChunkCard.jsx'
+import GroupCard from './GroupCard.jsx'
 import SummaryPanel from './SummaryPanel.jsx'
-import { listJobs, search } from '../api/client.js'
+import { groupSummary, listJobs, search } from '../api/client.js'
 
 export default function SearchView() {
   const [query, setQuery] = useState('')
-  const [topK, setTopK] = useState(5)
   const [docFilter, setDocFilter] = useState('')
   const [jobs, setJobs] = useState([])
   const [results, setResults] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [expandedDocId, setExpandedDocId] = useState(null)
+  const [groupSummaries, setGroupSummaries] = useState({}) // doc_id → SummaryOut
+  const [loadingGroupSummary, setLoadingGroupSummary] = useState(null) // doc_id | null
 
   // Keep the document filter current (refresh after each search so newly
   // ingested jobs show up).
@@ -25,13 +27,55 @@ export default function SearchView() {
     setLoading(true)
     setError(null)
     setResults(null)
+    setExpandedDocId(null)
+    setGroupSummaries({})
+    setLoadingGroupSummary(null)
     try {
-      setResults(await search({ query: q, top_k: topK, doc_id: docFilter || null }))
+      setResults(await search({ query: q, doc_id: docFilter || null }))
     } catch (err) {
       setError(err.message)
     } finally {
       setLoading(false)
     }
+  }
+
+  // Per-file summary ([3]): fetch once per file per search, cache in state.
+  async function ensureGroupSummary(group, q, force = false) {
+    if (!group?.doc_id || loadingGroupSummary === group.doc_id) return
+    if (!force && groupSummaries[group.doc_id]) return
+    setLoadingGroupSummary(group.doc_id)
+    try {
+      const res = await groupSummary({ query: q, doc_id: group.doc_id })
+      setGroupSummaries((prev) => ({ ...prev, [group.doc_id]: res.summary }))
+    } catch (err) {
+      setGroupSummaries((prev) => ({
+        ...prev,
+        [group.doc_id]: { status: `error: ${err.message}`, model: null, text: null },
+      }))
+    } finally {
+      setLoadingGroupSummary(null)
+    }
+  }
+
+  function handleToggleGroup(group) {
+    const expanding = expandedDocId !== group.doc_id
+    setExpandedDocId(expanding ? group.doc_id : null)
+    if (expanding) ensureGroupSummary(group, results?.query)
+  }
+
+  // Citation chip in the global summary → open (and expand) that file.
+  function handleCitationClick(source) {
+    const group = results?.groups.find(
+      (g) => g.source === source || g.source.toLowerCase() === source.toLowerCase(),
+    )
+    if (!group) return
+    if (expandedDocId !== group.doc_id) {
+      setExpandedDocId(group.doc_id)
+      ensureGroupSummary(group, results.query)
+    }
+    setTimeout(() => {
+      document.getElementById(`group-${group.doc_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 50)
   }
 
   return (
@@ -50,18 +94,6 @@ export default function SearchView() {
           </button>
         </form>
         <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
-          <label className="flex items-center gap-2 text-kicmpi-slate">
-            Top-k
-            <select
-              value={topK}
-              onChange={(e) => setTopK(Number(e.target.value))}
-              className="rounded-full border border-kicmpi-line bg-white px-3 py-1.5"
-            >
-              <option value={3}>3</option>
-              <option value={5}>5</option>
-              <option value={10}>10</option>
-            </select>
-          </label>
           <label className="flex items-center gap-2 text-kicmpi-slate">
             Bestand
             <select
@@ -104,15 +136,24 @@ export default function SearchView() {
         {results && !loading && (
           <>
             <p className="text-sm font-semibold text-kicmpi-slate">
-              {results.chunks.length === 0
-                ? 'Geen relevante chunks gevonden. Probeer een andere vraag of een bredere top-k.'
-                : `${results.chunks.length} chunks gevonden in ${results.took_ms} ms`}
+              {results.groups.length === 0
+                ? 'Geen relevante bestanden gevonden. Probeer een andere vraag.'
+                : `${results.groups.length} bestanden gevonden (${results.groups.reduce((n, g) => n + g.chunk_count, 0)} passages) in ${results.took_ms} ms`}
             </p>
-            {/* Summary first — it is based on the chunks listed below it */}
-            <SummaryPanel summary={results.summary} />
+            {/* Summary first — it is based on the file-groups listed below it */}
+            <SummaryPanel summary={results.summary} onCitationClick={handleCitationClick} />
             <div className="mt-4 space-y-4">
-              {results.chunks.map((c, i) => (
-                <ChunkCard key={c.chunk_id || i} chunk={c} rank={i + 1} />
+              {results.groups.map((g, i) => (
+                <GroupCard
+                  key={g.doc_id || i}
+                  group={g}
+                  rank={i + 1}
+                  expanded={expandedDocId === g.doc_id}
+                  onToggle={() => handleToggleGroup(g)}
+                  groupSummary={groupSummaries[g.doc_id] || null}
+                  groupSummaryLoading={loadingGroupSummary === g.doc_id}
+                  onRetryGroupSummary={() => ensureGroupSummary(g, results.query, true)}
+                />
               ))}
             </div>
           </>

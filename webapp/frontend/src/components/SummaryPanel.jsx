@@ -1,7 +1,10 @@
+import CitationText from './CitationText.jsx'
+
 // Always-present AI-samenvatting panel.
 // States: loading (search in flight) · ok (grounded text with [bron, pagina]
-// citations) · unconfigured/unavailable/error (neutral box — never hides chunks).
-export default function SummaryPanel({ summary, loading }) {
+// citations, rendered as clickable chips) · unconfigured/unavailable/error
+// (neutral box — never hides results).
+export default function SummaryPanel({ summary, loading, onCitationClick }) {
   const s = summary || { status: 'unconfigured' }
   const isOk = s.status === 'ok'
 
@@ -15,7 +18,9 @@ export default function SummaryPanel({ summary, loading }) {
           Samenvatting genereren…
         </p>
       ) : isOk ? (
-        <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-kicmpi-ink">{s.text}</p>
+        <p className="mt-3 text-sm leading-relaxed text-kicmpi-ink">
+          <CitationText text={s.text} onCitationClick={onCitationClick} />
+        </p>
       ) : (
         <div className="mt-3 rounded-lg border border-kicmpi-line bg-kicmpi-stripeA px-4 py-3">
           <p className="text-sm text-kicmpi-slate">

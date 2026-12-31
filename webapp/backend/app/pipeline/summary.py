@@ -3,9 +3,12 @@
 Best-effort by design: any failure yields ``status: "error: …"`` (or
 ``"unconfigured"``) and **never blocks chunk retrieval**.
 
-System prompt (Dutch, per TOOLING_SELECTION_AND_PIPELINE.md §3.7): answer only
-from the provided chunks, be concise, cite each claim as [bron, pagina], and
-abstain explicitly when the chunks do not contain the answer.
+Grouped input (see ``docs/SEARCH_GROUPING.md``): the retrieved chunks are
+grouped by original file before they reach the model, and the prompt
+states this explicitly. Passages under one heading are *one* source
+document (report, presentation, recording, …) — the model must not count
+them as separate documents or events. The summary is fluent prose, not a
+per-file bullet list, with inline citations.
 
 Qwen3 is a "thinking" model; ``chat_template_kwargs.enable_thinking = false``
 is sent (ignored by non-Qwen3 llama.cpp servers) so the demo gets short, fast,
@@ -20,22 +23,67 @@ import httpx
 from ..config import settings
 
 SYSTEM_PROMPT = (
-    "Beantwoord de vraag uitsluitend op basis van de meegegeven chunks. "
-    "Wees beknopt (2-5 zinnen). Vermeld bij elke bewering de bron in de vorm "
-    "[bestandsnaam, p. N] voor PDF/afbeeldingen, of [bestandsnaam, mm:ss] voor "
-    "video/audio — gebruik de bestandsnaam en het paginanummer of tijdstip dat "
-    "bij de chunk staat vermeld. Als de chunks het antwoord niet bevatten, zeg "
-    "dan expliciet dat er in het corpus geen antwoord gevonden is."
+    "Beantwoord de vraag uitsluitend op basis van de meegegeven passages. "
+    "De passages zijn gegroepeerd per origineel bestand. Alle passages onder "
+    "één kopje komen uit datzelfde ene bestand: behandel ze als één bron, "
+    "niet als meerdere aparte documenten, rapporten, presentaties, "
+    "bijeenkomsten of gebeurtenissen. Eén bestand kan meerdere passages "
+    "bevatten over verschillende onderdelen of onderwerpen van dat ene "
+    "bestand — vat zo'n bestand dan één keer samen, in plaats van elke "
+    "passage apart te tellen. Verschillende bestanden kunnen over "
+    "dezelfde zaak gaan, maar veronderstel dat niet automatisch: vermeld "
+    "een verband alleen als de passages dat ondersteunen, en wees voorzichtig "
+    "als dat onzeker is. Schrijf een beknopt, vloeiend antwoord van maximaal "
+    "8 zinnen — geen opsomming per bestand en geen herhaling van dezelfde "
+    "informatie. Onderbouw elke bewering met een bronvermelding "
+    "in de tekst, in de vorm [bestandsnaam, p. N] of [bestandsnaam, p. N–M] "
+    "voor PDF/afbeeldingen/tekst, of [bestandsnaam, mm:ss–mm:ss] voor "
+    "video/audio — gebruik de bestandsnaam en het paginabereik of tijdstip "
+    "dat bij de passage staat vermeld. Schrijf altijd de werkelijke "
+    "bestandsnaam in de bronvermelding, nooit het woord 'bestandsnaam' "
+    "zelf. Als de passages het antwoord niet bevatten, zeg dan expliciet "
+    "dat er in het corpus geen antwoord gevonden is."
 )
 
-TIMEOUT_S = 60.0
-MAX_TOKENS = 400
+TIMEOUT_S = 120.0
+MAX_TOKENS = 1200
+GROUP_MAX_TOKENS = 500  # per-file summary on expand: short by design
 TEMPERATURE = 0.2
 
 NO_CHUNKS_ANSWER = (
-    "In het corpus zijn geen relevante chunks gevonden voor deze vraag, "
+    "In het corpus zijn geen relevante passages gevonden voor deze vraag, "
     "dus er is geen antwoord beschikbaar."
 )
+
+NO_GROUP_ANSWER = (
+    "Dit bestand bevat geen passages die relevant zijn voor deze vraag."
+)
+
+# Per-file summary (Zoeken [3]): generated lazily when a search result is
+# expanded. Same grounding rules, but scoped to the one file — never
+# claims about the corpus as a whole.
+SYSTEM_PROMPT_GROUP = (
+    "Vat samen wat dit ene bestand zegt over de vraag, uitsluitend op basis "
+    "van de meegegeven passages uit dat bestand. Schrijf een beknopt, "
+    "vloeiend antwoord van 2-4 zinnen over dit bestand alleen — maak geen "
+    "beweringen over andere bestanden of het corpus als geheel. Onderbouw "
+    "elke bewering met een bronvermelding in de tekst, in de vorm "
+    "[bestandsnaam, p. N] of [bestandsnaam, p. N–M] voor PDF/afbeeldingen/"
+    "tekst, of [bestandsnaam, mm:ss–mm:ss] voor video/audio — gebruik de "
+    "bestandsnaam en het paginabereik of tijdstip dat bij de passage staat "
+    "vermeld. Schrijf altijd de werkelijke bestandsnaam in de "
+    "bronvermelding, nooit het woord 'bestandsnaam' zelf. Als de passages "
+    "van dit bestand het antwoord niet bevatten, zeg dan expliciet dat dit "
+    "bestand hier niets over zegt."
+)
+
+_TYPE_LABELS = {
+    "pdf": "PDF",
+    "video": "video",
+    "audio": "audio",
+    "image": "afbeelding",
+    "text": "tekst",
+}
 
 
 def _base_url() -> str:
@@ -49,47 +97,69 @@ def _model() -> str:
 def _fmt_mmss(s: int | float | None) -> str:
     if s is None:
         return "??:??"
-    m = int(s // 60)
-    sec = int(s % 60)
-    return f"{m:02d}:{sec:02d}"
+    total = int(s)
+    h, rem = divmod(total, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m:02d}:{sec:02d}"
 
 
-def _user_message(query: str, chunks: list[dict[str, Any]]) -> str:
-    lines = [f"Vraag: {query}", "", "Chunks:"]
-    for i, ch in enumerate(chunks, start=1):
-        page = ch.get("page")
-        start = ch.get("start")
-        where = "zonder paginanummer"
-        if page is not None:
-            where = f"pagina {page}"
-        elif start is not None:
-            where = f"tijdstip {_fmt_mmss(start)}"
-        lines.append(f"[{i}] Bron: {ch.get('source', 'onbekend')}, {where}")
-        lines.append(str(ch.get("chunk_markdown") or ch.get("text", "")).strip())
-        lines.append("")
+def _location(chunk: dict[str, Any]) -> str:
+    page, page_end = chunk.get("page"), chunk.get("page_end")
+    if page is not None:
+        return f"p. {page}–{page_end}" if page_end and page_end != page else f"p. {page}"
+    if chunk.get("start") is not None:
+        return f"{_fmt_mmss(chunk.get('start'))}–{_fmt_mmss(chunk.get('end'))}"
+    return "zonder locatie"
+
+
+def _user_message(query: str, groups: list[dict[str, Any]]) -> str:
+    lines = [f"Vraag: {query}", "", "Passages, gegroepeerd per origineel bestand:"]
+    for gi, group in enumerate(groups, start=1):
+        type_label = _TYPE_LABELS.get(str(group.get("type", "pdf")), str(group.get("type", "pdf")))
+        lines.append(
+            f"## Bestand {gi} — {group.get('source', 'onbekend')} ({type_label}, "
+            f"{len(group.get('chunks', []))} passage(s))"
+        )
+        for ci, chunk in enumerate(group.get("chunks", []), start=1):
+            lines.append(f"[{gi}.{ci}] {_location(chunk)}")
+            lines.append(str(chunk.get("text", "")).strip())
+            lines.append("")
     return "\n".join(lines)
 
 
-def summarize(query: str, chunks: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize(
+    query: str, groups: list[dict[str, Any]], *, per_group: bool = False
+) -> dict[str, Any]:
     """Return ``{"status": "ok|unconfigured|error:<msg>", "model": str|None, "text": str|None}``.
 
-    ``text`` is non-null only when ``status == "ok"``.
+    ``text`` is non-null only when ``status == "ok"``. ``groups`` is the
+    grouped, internal representation from ``routers/search.py`` (chunk
+    text included); empty groups → the fixed no-answer text.
+    ``per_group=True`` uses the scoped, short prompt for a single file
+    (the on-expand summary of one search result).
     """
     base = _base_url()
     model = _model()
     if not base or not model:
         return {"status": "unconfigured", "model": None, "text": None}
-    if not chunks:
-        return {"status": "ok", "model": model, "text": NO_CHUNKS_ANSWER}
+    if not groups or not any(g.get("chunks") for g in groups):
+        return {
+            "status": "ok",
+            "model": model,
+            "text": NO_GROUP_ANSWER if per_group else NO_CHUNKS_ANSWER,
+        }
 
     body = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": _user_message(query, chunks)},
+            {
+                "role": "system",
+                "content": SYSTEM_PROMPT_GROUP if per_group else SYSTEM_PROMPT,
+            },
+            {"role": "user", "content": _user_message(query, groups)},
         ],
         "temperature": TEMPERATURE,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": GROUP_MAX_TOKENS if per_group else MAX_TOKENS,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     try:
