@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import GroupCard from './GroupCard.jsx'
 import SummaryPanel from './SummaryPanel.jsx'
-import { listJobs, search } from '../api/client.js'
+import { groupSummary, listJobs, search } from '../api/client.js'
 
 export default function SearchView() {
   const [query, setQuery] = useState('')
@@ -10,6 +10,9 @@ export default function SearchView() {
   const [results, setResults] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
+  const [expandedDocId, setExpandedDocId] = useState(null)
+  const [groupSummaries, setGroupSummaries] = useState({}) // doc_id → SummaryOut
+  const [loadingGroupSummary, setLoadingGroupSummary] = useState(null) // doc_id | null
 
   // Keep the document filter current (refresh after each search so newly
   // ingested jobs show up).
@@ -24,6 +27,9 @@ export default function SearchView() {
     setLoading(true)
     setError(null)
     setResults(null)
+    setExpandedDocId(null)
+    setGroupSummaries({})
+    setLoadingGroupSummary(null)
     try {
       setResults(await search({ query: q, doc_id: docFilter || null }))
     } catch (err) {
@@ -31,6 +37,45 @@ export default function SearchView() {
     } finally {
       setLoading(false)
     }
+  }
+
+  // Per-file summary ([3]): fetch once per file per search, cache in state.
+  async function ensureGroupSummary(group, q, force = false) {
+    if (!group?.doc_id || loadingGroupSummary === group.doc_id) return
+    if (!force && groupSummaries[group.doc_id]) return
+    setLoadingGroupSummary(group.doc_id)
+    try {
+      const res = await groupSummary({ query: q, doc_id: group.doc_id })
+      setGroupSummaries((prev) => ({ ...prev, [group.doc_id]: res.summary }))
+    } catch (err) {
+      setGroupSummaries((prev) => ({
+        ...prev,
+        [group.doc_id]: { status: `error: ${err.message}`, model: null, text: null },
+      }))
+    } finally {
+      setLoadingGroupSummary(null)
+    }
+  }
+
+  function handleToggleGroup(group) {
+    const expanding = expandedDocId !== group.doc_id
+    setExpandedDocId(expanding ? group.doc_id : null)
+    if (expanding) ensureGroupSummary(group, results?.query)
+  }
+
+  // Citation chip in the global summary → open (and expand) that file.
+  function handleCitationClick(source) {
+    const group = results?.groups.find(
+      (g) => g.source === source || g.source.toLowerCase() === source.toLowerCase(),
+    )
+    if (!group) return
+    if (expandedDocId !== group.doc_id) {
+      setExpandedDocId(group.doc_id)
+      ensureGroupSummary(group, results.query)
+    }
+    setTimeout(() => {
+      document.getElementById(`group-${group.doc_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 50)
   }
 
   return (
@@ -96,10 +141,19 @@ export default function SearchView() {
                 : `${results.groups.length} bestanden gevonden (${results.groups.reduce((n, g) => n + g.chunk_count, 0)} passages) in ${results.took_ms} ms`}
             </p>
             {/* Summary first — it is based on the file-groups listed below it */}
-            <SummaryPanel summary={results.summary} />
+            <SummaryPanel summary={results.summary} onCitationClick={handleCitationClick} />
             <div className="mt-4 space-y-4">
               {results.groups.map((g, i) => (
-                <GroupCard key={g.doc_id || i} group={g} rank={i + 1} />
+                <GroupCard
+                  key={g.doc_id || i}
+                  group={g}
+                  rank={i + 1}
+                  expanded={expandedDocId === g.doc_id}
+                  onToggle={() => handleToggleGroup(g)}
+                  groupSummary={groupSummaries[g.doc_id] || null}
+                  groupSummaryLoading={loadingGroupSummary === g.doc_id}
+                  onRetryGroupSummary={() => ensureGroupSummary(g, results.query, true)}
+                />
               ))}
             </div>
           </>

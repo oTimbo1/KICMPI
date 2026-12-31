@@ -92,6 +92,19 @@ class SearchResponse(BaseModel):
     took_ms: int
 
 
+class GroupSummaryRequest(BaseModel):
+    """Per-file summary, generated lazily when a search result is expanded."""
+
+    query: str = Field(min_length=1)
+    doc_id: str = Field(min_length=1)
+
+
+class GroupSummaryResponse(BaseModel):
+    doc_id: str
+    summary: SummaryOut
+    took_ms: int
+
+
 # ── Status / probes ───────────────────────────────────────────────────────────
 
 class EndpointStatus(BaseModel):

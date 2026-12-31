@@ -77,6 +77,10 @@ export const deleteJob = (id) => request(`/jobs/${id}`, { method: 'DELETE' })
 export const search = ({ query, doc_id = null }) =>
   request('/search', { method: 'POST', body: { query, doc_id } })
 
+// Per-file summary, generated lazily when a search result is expanded.
+export const groupSummary = ({ query, doc_id }) =>
+  request('/search/group-summary', { method: 'POST', body: { query, doc_id } })
+
 export const getStatus = () => request('/status')
 
 export const getSettings = () => request('/settings')

@@ -34,13 +34,23 @@ from fastapi import APIRouter, HTTPException
 from .. import store
 from ..pipeline.embedding import embed
 from ..pipeline.summary import summarize
-from ..schemas import ChunkOut, GroupOut, SearchRequest, SearchResponse, SummaryOut
+from ..schemas import (
+    ChunkOut,
+    GroupOut,
+    GroupSummaryRequest,
+    GroupSummaryResponse,
+    SearchRequest,
+    SearchResponse,
+    SummaryOut,
+)
 
 router = APIRouter(tags=["search"])
 
 #: Fixed retrieval depth (chunks). Deep retrieval is what makes grouping
 #: worthwhile: more chunks per file → the summary sees a file whole.
 RETRIEVAL_DEPTH = 50
+#: Per-file (on-expand) summary: most relevant chunks of that one file.
+GROUP_SUMMARY_DEPTH = 15
 #: Standard "first page" of results: at most this many file-groups shown.
 MAX_GROUPS = 10
 #: Estimated-token safety budget for the summary prompt (words × 1.35,
@@ -183,6 +193,38 @@ def search(body: SearchRequest):
             for g in groups
         ],
         retrieved_chunks=retrieved_chunks,
+        summary=SummaryOut(**summary),
+        took_ms=int((time.time() - started) * 1000),
+    )
+
+
+@router.post("/search/group-summary", response_model=GroupSummaryResponse)
+def group_summary(body: GroupSummaryRequest):
+    """Per-file summary for one expanded search result (Zoeken [3]).
+
+    Re-retrieves the most relevant chunks *of that file only* for the
+    original query and summarises them with the scoped per-group prompt.
+    Generated lazily on expand (the summary server runs --parallel 1, so
+    generating one per result upfront would make every search slow).
+    Best-effort like the global summary: model failures come back as
+    ``summary.status = "error: …"``, never as an HTTP error.
+    """
+    started = time.time()
+    try:
+        query_vector = embed([body.query.strip()])[0]
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
+    try:
+        points = store.search(
+            query_vector, top_k=GROUP_SUMMARY_DEPTH, doc_id=body.doc_id
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Qdrant-zoeken mislukt: {e}") from e
+
+    groups = _group_points(points)[:1]
+    summary = summarize(body.query, groups, per_group=True)
+    return GroupSummaryResponse(
+        doc_id=body.doc_id,
         summary=SummaryOut(**summary),
         took_ms=int((time.time() - started) * 1000),
     )

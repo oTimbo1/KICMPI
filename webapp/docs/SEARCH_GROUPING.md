@@ -87,9 +87,17 @@ worst case (all 350-word chunks) ≈ 24.5k — both fit. A safety guard
 (`_fit_summary_budget`, 28k estimate) drops the lowest-score
 non-essential chunks only if chunk sizes ever grow beyond that.
 
-## Deferred: per-group summaries
+## Per-group summaries (implemented, on expand)
 
-Not implemented yet. Planned as **generate on expand** (one group = a few
-chunks, cheap and always in context), rather than upfront per search —
-the summary server runs `--parallel 1`, so upfront per-group calls would
-make every search slow.
+`POST /api/search/group-summary` re-retrieves the 15 most relevant chunks
+of the one file for the original query and summarises them with a scoped
+prompt (2–4 sentences, this file only). The frontend generates it lazily
+on first expand and caches it for the rest of the search — not upfront,
+because the summary server runs `--parallel 1`.
+
+## Citation chips
+
+Citations in summary text (`[bestandsnaam, p. N–M]`, also `;`-joined
+multi-citations) are parsed client-side (`CitationText.jsx`) and rendered
+as rounded chips instead of plain bracketed text; clicking one scrolls
+to and expands the matching file-group.

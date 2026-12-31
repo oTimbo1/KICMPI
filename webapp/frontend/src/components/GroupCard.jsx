@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import CitationText from './CitationText.jsx'
 
 // One search result = one original file. The header shows rank, group
 // score (max chunk score), type, the location span of all its passages,
@@ -72,19 +72,29 @@ function spanLabel(group) {
   return null
 }
 
-export default function GroupCard({ group, rank }) {
-  const [expanded, setExpanded] = useState(false)
+export default function GroupCard({
+  group,
+  rank,
+  expanded,
+  onToggle,
+  groupSummary,
+  groupSummaryLoading,
+  onRetryGroupSummary,
+}) {
   const pct = Math.round(Math.max(0, Math.min(1, group.score)) * 100)
   const fileUrl = group.doc_id ? `/api/documents/${group.doc_id}/file` : null
   const span = spanLabel(group)
   const passageWord = group.chunk_count === 1 ? 'passage' : 'passages'
 
   return (
-    <article className="rounded-lg border border-kicmpi-line bg-white shadow-sm">
+    <article
+      id={group.doc_id ? `group-${group.doc_id}` : undefined}
+      className="scroll-mt-4 rounded-lg border border-kicmpi-line bg-white shadow-sm"
+    >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4">
         <button
           type="button"
-          onClick={() => setExpanded((e) => !e)}
+          onClick={onToggle}
           aria-expanded={expanded}
           title={expanded ? 'Resultaat inklappen' : 'Resultaat uitklappen'}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-kicmpi-line text-kicmpi-slate transition-colors hover:border-kicmpi-blue hover:text-kicmpi-blue"
@@ -141,7 +151,39 @@ export default function GroupCard({ group, rank }) {
       </div>
 
       {expanded && (
-        <ul className="space-y-2 border-t border-kicmpi-line px-4 pb-4 pt-3">
+        <>
+          {/* Per-file summary ([3]): generated lazily on first expand,
+              cached by the parent for the rest of this search. */}
+          <div className="border-t border-kicmpi-line px-4 pb-4 pt-3">
+            <h4 className="text-sm font-bold text-kicmpi-blue">Samenvatting van dit bestand</h4>
+            {groupSummaryLoading ? (
+              <p className="mt-2 flex items-center gap-2 text-sm text-kicmpi-slate">
+                <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-kicmpi-blue border-t-transparent" />
+                Samenvatting genereren…
+              </p>
+            ) : groupSummary?.status === 'ok' ? (
+              <p className="mt-2 text-sm leading-relaxed text-kicmpi-ink">
+                <CitationText text={groupSummary.text} fallbackSource={group.source} />
+              </p>
+            ) : groupSummary ? (
+              <div className="mt-2">
+                <p className="text-sm text-kicmpi-slate">
+                  De samenvatting voor dit bestand kon niet worden gegenereerd
+                  {groupSummary.status?.startsWith('error:') &&
+                    ` (${String(groupSummary.status).replace(/^error:\s*/, '')})`}
+                  .
+                </p>
+                <button
+                  type="button"
+                  onClick={onRetryGroupSummary}
+                  className="mt-2 rounded-full border border-kicmpi-line px-3 py-1 text-xs font-semibold text-kicmpi-slate transition-colors hover:border-kicmpi-blue hover:text-kicmpi-blue"
+                >
+                  Opnieuw proberen
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <ul className="space-y-2 border-t border-kicmpi-line px-4 pb-4 pt-3">
           {group.chunks.map((chunk, i) => {
             const label = locationLabel(chunk, group.type)
             const url = chunkFileUrl(group, chunk)
@@ -169,7 +211,8 @@ export default function GroupCard({ group, rank }) {
               </li>
             )
           })}
-        </ul>
+          </ul>
+        </>
       )}
     </article>
   )

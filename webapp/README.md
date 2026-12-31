@@ -216,7 +216,9 @@ the work dir and all its vectors.
 below it the retrieved chunks **grouped by original file** — one expandable result per file
 (rank · group score = best passage · location span · type · passage count · source file);
 expanding lists each passage by location only (page range / time range + per-passage score),
-linking to the original file at that page/timestamp. Chunk text is never shown on this page
+linking to the original file at that page/timestamp, and generates a short per-file summary
+on first expand (`POST /api/search/group-summary`). Citations in summaries render as rounded,
+clickable chips that jump to the cited file. Chunk text is never shown on this page
 (it stays behind the scenes: Qdrant dashboard + Taken markdown). See
 `docs/SEARCH_GROUPING.md` for the design decisions.
 

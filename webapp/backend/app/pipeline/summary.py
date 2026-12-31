@@ -39,17 +39,42 @@ SYSTEM_PROMPT = (
     "in de tekst, in de vorm [bestandsnaam, p. N] of [bestandsnaam, p. N–M] "
     "voor PDF/afbeeldingen/tekst, of [bestandsnaam, mm:ss–mm:ss] voor "
     "video/audio — gebruik de bestandsnaam en het paginabereik of tijdstip "
-    "dat bij de passage staat vermeld. Als de passages het antwoord niet "
-    "bevatten, zeg dan expliciet dat er in het corpus geen antwoord gevonden is."
+    "dat bij de passage staat vermeld. Schrijf altijd de werkelijke "
+    "bestandsnaam in de bronvermelding, nooit het woord 'bestandsnaam' "
+    "zelf. Als de passages het antwoord niet bevatten, zeg dan expliciet "
+    "dat er in het corpus geen antwoord gevonden is."
 )
 
 TIMEOUT_S = 120.0
 MAX_TOKENS = 1200
+GROUP_MAX_TOKENS = 500  # per-file summary on expand: short by design
 TEMPERATURE = 0.2
 
 NO_CHUNKS_ANSWER = (
     "In het corpus zijn geen relevante passages gevonden voor deze vraag, "
     "dus er is geen antwoord beschikbaar."
+)
+
+NO_GROUP_ANSWER = (
+    "Dit bestand bevat geen passages die relevant zijn voor deze vraag."
+)
+
+# Per-file summary (Zoeken [3]): generated lazily when a search result is
+# expanded. Same grounding rules, but scoped to the one file — never
+# claims about the corpus as a whole.
+SYSTEM_PROMPT_GROUP = (
+    "Vat samen wat dit ene bestand zegt over de vraag, uitsluitend op basis "
+    "van de meegegeven passages uit dat bestand. Schrijf een beknopt, "
+    "vloeiend antwoord van 2-4 zinnen over dit bestand alleen — maak geen "
+    "beweringen over andere bestanden of het corpus als geheel. Onderbouw "
+    "elke bewering met een bronvermelding in de tekst, in de vorm "
+    "[bestandsnaam, p. N] of [bestandsnaam, p. N–M] voor PDF/afbeeldingen/"
+    "tekst, of [bestandsnaam, mm:ss–mm:ss] voor video/audio — gebruik de "
+    "bestandsnaam en het paginabereik of tijdstip dat bij de passage staat "
+    "vermeld. Schrijf altijd de werkelijke bestandsnaam in de "
+    "bronvermelding, nooit het woord 'bestandsnaam' zelf. Als de passages "
+    "van dit bestand het antwoord niet bevatten, zeg dan expliciet dat dit "
+    "bestand hier niets over zegt."
 )
 
 _TYPE_LABELS = {
@@ -102,28 +127,39 @@ def _user_message(query: str, groups: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def summarize(query: str, groups: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize(
+    query: str, groups: list[dict[str, Any]], *, per_group: bool = False
+) -> dict[str, Any]:
     """Return ``{"status": "ok|unconfigured|error:<msg>", "model": str|None, "text": str|None}``.
 
     ``text`` is non-null only when ``status == "ok"``. ``groups`` is the
     grouped, internal representation from ``routers/search.py`` (chunk
     text included); empty groups → the fixed no-answer text.
+    ``per_group=True`` uses the scoped, short prompt for a single file
+    (the on-expand summary of one search result).
     """
     base = _base_url()
     model = _model()
     if not base or not model:
         return {"status": "unconfigured", "model": None, "text": None}
     if not groups or not any(g.get("chunks") for g in groups):
-        return {"status": "ok", "model": model, "text": NO_CHUNKS_ANSWER}
+        return {
+            "status": "ok",
+            "model": model,
+            "text": NO_GROUP_ANSWER if per_group else NO_CHUNKS_ANSWER,
+        }
 
     body = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "system",
+                "content": SYSTEM_PROMPT_GROUP if per_group else SYSTEM_PROMPT,
+            },
             {"role": "user", "content": _user_message(query, groups)},
         ],
         "temperature": TEMPERATURE,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": GROUP_MAX_TOKENS if per_group else MAX_TOKENS,
         "chat_template_kwargs": {"enable_thinking": False},
     }
     try:
